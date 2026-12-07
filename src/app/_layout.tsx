@@ -129,6 +129,40 @@ function RootNavigationLayout() {
         />
 
         <Stack.Screen
+          name="location"
+          options={{
+            title: 'Lokasi Perangkat',
+            headerBackTitle: 'Katalog',
+            headerLeft: () => (
+              <TouchableOpacity
+                onPress={handleBackNavigation}
+                style={{ marginRight: 12, padding: 4 }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="arrow-back" size={24} color={COLORS.textPrimary} />
+              </TouchableOpacity>
+            ),
+          }}
+        />
+
+        <Stack.Screen
+          name="scanner"
+          options={{
+            title: 'Scan Barcode',
+            headerBackTitle: 'Katalog',
+            headerLeft: () => (
+              <TouchableOpacity
+                onPress={handleBackNavigation}
+                style={{ marginRight: 12, padding: 4 }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="arrow-back" size={24} color={COLORS.textPrimary} />
+              </TouchableOpacity>
+            ),
+          }}
+        />
+
+        <Stack.Screen
           name="receipt"
           options={{
             title: 'Struk Transaksi',

@@ -23,7 +23,22 @@
     "plugins": [
       "expo-status-bar",
       "expo-router",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan KasirKu mengakses lokasi perangkat untuk menampilkan posisi kasir."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan KasirKu mengakses kamera untuk memindai barcode produk.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ]
     ]
   }
 }

@@ -261,6 +261,59 @@ export default function CashierCatalogScreen() {
           )}
         </View>
 
+        {/* Aksi Perangkat: Scan Barcode & Lokasi GPS */}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: COLORS.primaryMuted,
+              paddingVertical: 8,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: COLORS.primaryLight,
+              gap: 6,
+            }}
+            onPress={() => router.push('/scanner')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Buka Scan Barcode"
+          >
+            <Ionicons name="barcode-outline" size={17} color={COLORS.primaryDark} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primaryDark }}>
+              Scan Barcode
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: COLORS.secondaryLight,
+              paddingVertical: 8,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: '#BAE6FD',
+              gap: 6,
+            }}
+            onPress={() => router.push('/location')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Buka Lokasi Perangkat"
+          >
+            <Ionicons name="location-outline" size={17} color={COLORS.secondary} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
+              Lokasi GPS
+            </Text>
+          </TouchableOpacity>
+        </View>
+
       </View>
 
       {/* Filter Kategori Menu Menggunakan .map() Loop */}
