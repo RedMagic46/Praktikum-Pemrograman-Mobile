@@ -38,6 +38,12 @@
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Izinkan KasirKu mengakses galeri foto untuk menambahkan gambar menu."
+        }
       ]
     ]
   }

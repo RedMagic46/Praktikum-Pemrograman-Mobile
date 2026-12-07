@@ -12,9 +12,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Image,
+  Linking,
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { useCashier } from '../context/CashierContext';
 import { Product, ProductCategory } from '../types/cashier';
 import { formatCurrency, filterProducts } from '../utils/cashierUtils';
@@ -46,6 +48,7 @@ export default function InventoryScreen() {
   const [formStock, setFormStock] = useState<string>('');
   const [formCategory, setFormCategory] = useState<ProductCategory>('Makanan');
   const [formDescription, setFormDescription] = useState<string>('');
+  const [formImageUri, setFormImageUri] = useState<string | undefined>(undefined);
 
   const totalMenuCount: number = products.length;
   const totalPhysicalStock: number = products.reduce((sum, p) => sum + p.stock, 0);
@@ -76,23 +79,61 @@ export default function InventoryScreen() {
       setFormStock(editingProduct.stock.toString());
       setFormCategory(editingProduct.category);
       setFormDescription(editingProduct.description);
+      setFormImageUri(editingProduct.imageUri);
     } else {
       setFormName('');
       setFormPrice('');
       setFormStock('');
       setFormCategory('Makanan');
       setFormDescription('');
+      setFormImageUri(undefined);
     }
   }, [editingProduct]);
 
   function handleOpenAddModal(): void {
     setEditingProduct(null);
+    setFormName('');
+    setFormPrice('');
+    setFormStock('');
+    setFormCategory('Makanan');
+    setFormDescription('');
+    setFormImageUri(undefined);
     setModalVisible(true);
   }
 
   function handleOpenEditModal(product: Product): void {
     setEditingProduct(product);
+    setFormImageUri(product.imageUri);
     setModalVisible(true);
+  }
+
+  async function handlePickImage(): Promise<void> {
+    const { status, canAskAgain } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (status !== 'granted') {
+      Alert.alert(
+        'Izin Galeri Ditolak',
+        'Izinkan KasirKu mengakses galeri foto untuk menambahkan gambar menu.',
+        canAskAgain
+          ? [{ text: 'OK' }]
+          : [
+            { text: 'Batal', style: 'cancel' },
+            { text: 'Buka Pengaturan', onPress: () => Linking.openSettings() },
+          ]
+      );
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.7,
+    });
+
+    if (!result.canceled && result.assets.length > 0) {
+      setFormImageUri(result.assets[0].uri);
+    }
   }
 
   function handleSaveProduct(): void {
@@ -117,6 +158,7 @@ export default function InventoryScreen() {
         stock: stockNum,
         category: formCategory,
         description: formDescription.trim(),
+        imageUri: formImageUri,
       });
       Alert.alert('Sukses', `Menu "${formName}" berhasil diperbarui.`);
     } else {
@@ -126,14 +168,15 @@ export default function InventoryScreen() {
         stock: stockNum,
         category: formCategory,
         description: formDescription.trim(),
+        imageUri: formImageUri,
         iconName:
           formCategory === 'Minuman'
             ? 'cafe-outline'
             : formCategory === 'Snack'
-            ? 'fast-food'
-            : formCategory === 'Paket'
-            ? 'gift-outline'
-            : 'restaurant',
+              ? 'fast-food'
+              : formCategory === 'Paket'
+                ? 'gift-outline'
+                : 'restaurant',
       });
       Alert.alert('Sukses', `Menu "${formName}" berhasil ditambahkan.`);
     }
@@ -158,16 +201,21 @@ export default function InventoryScreen() {
 
   function renderInventoryItem({ item }: { item: Product }) {
     const isCritical = item.stock <= 10;
+    const displayImageUri = item.imageUri || item.external?.image;
 
     return (
       <View style={inventoryStyles.inventoryCard}>
         <View style={inventoryStyles.cardTopRow}>
           <View style={inventoryStyles.iconBox}>
-            {item.external ? (
+            {displayImageUri ? (
               <Image
-                source={{ uri: item.external.image }}
-                style={{ width: 32, height: 32 }}
-                resizeMode="contain"
+                source={{ uri: displayImageUri }}
+                style={{
+                  width: item.imageUri ? 44 : 32,
+                  height: item.imageUri ? 44 : 32,
+                  borderRadius: item.imageUri ? 8 : 0,
+                }}
+                resizeMode={item.imageUri ? 'cover' : 'contain'}
                 accessibilityLabel={item.name}
               />
             ) : (
@@ -405,6 +453,83 @@ export default function InventoryScreen() {
                   value={formDescription}
                   onChangeText={setFormDescription}
                 />
+              </View>
+
+              {/* Foto Menu Opsional (Expo Image Picker) */}
+              <View style={inventoryStyles.formGroup}>
+                <Text style={inventoryStyles.formLabel}>Foto Menu (Opsional)</Text>
+                {formImageUri ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: 10,
+                      borderRadius: 12,
+                      backgroundColor: COLORS.surfaceSubtle,
+                      borderWidth: 1,
+                      borderColor: COLORS.border,
+                    }}
+                  >
+                    <Image
+                      source={{ uri: formImageUri }}
+                      style={{ width: 68, height: 68, borderRadius: 10 }}
+                      resizeMode="cover"
+                    />
+                    <View style={{ flex: 1, gap: 8 }}>
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        onPress={handlePickImage}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="image-outline" size={16} color={COLORS.primary} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.primary }}>
+                          Ganti Foto
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                        onPress={() => setFormImageUri(undefined)}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: COLORS.danger }}>
+                          Hapus Foto
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      paddingVertical: 14,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderStyle: 'dashed',
+                      borderColor: COLORS.border,
+                      backgroundColor: COLORS.surfaceSubtle,
+                    }}
+                    onPress={handlePickImage}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="images-outline" size={18} color={COLORS.primary} />
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: COLORS.textSecondary }}>
+                      Pilih Foto dari Galeri
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               <View style={inventoryStyles.modalActions}>

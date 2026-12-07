@@ -107,15 +107,20 @@ export default function CashierCatalogScreen() {
   function renderProductItem({ item }: { item: Product }) {
     const isApiProduct = Boolean(item.external);
     const isLowStock = !isApiProduct && item.stock <= 12;
+    const displayImageUri = item.imageUri || item.external?.image;
 
     return (
       <View style={posStyles.productCard}>
         <View style={posStyles.productIconBox}>
-          {item.external ? (
+          {displayImageUri ? (
             <Image
-              source={{ uri: item.external.image }}
-              style={{ width: 48, height: 48 }}
-              resizeMode="contain"
+              source={{ uri: displayImageUri }}
+              style={{
+                width: item.imageUri ? 54 : 48,
+                height: item.imageUri ? 54 : 48,
+                borderRadius: item.imageUri ? 10 : 0,
+              }}
+              resizeMode={item.imageUri ? 'cover' : 'contain'}
               accessibilityLabel={item.name}
             />
           ) : (

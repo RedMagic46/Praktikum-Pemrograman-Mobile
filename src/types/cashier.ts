@@ -1,4 +1,3 @@
-
 export type ProductCategory = 'Semua' | 'Makanan' | 'Minuman' | 'Snack' | 'Paket';
 
 export type PaymentMethod = 'TUNAI' | 'QRIS' | 'DEBIT';
@@ -11,6 +10,7 @@ export interface Product {
   stock: number;
   description: string;
   iconName: string;
+  imageUri?: string;
   external?: {
     category: string;
     image: string;
