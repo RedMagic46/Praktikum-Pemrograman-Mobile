@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import * as Battery from 'expo-battery';
 import {
   ActivityIndicator,
+  Button,
   Modal,
 
   View,
@@ -312,12 +314,17 @@ export default function CashierCatalogScreen() {
             accessibilityRole="button"
             accessibilityLabel="Buka Lokasi Perangkat"
           >
+
             <Ionicons name="location-outline" size={17} color={COLORS.secondary} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
               Lokasi GPS
             </Text>
           </TouchableOpacity>
         </View>
+
+            <View style={{ marginTop: 8}}>
+              <Button title="Cek Baterai" onPress={() => router.push('/demo')}/>
+            </View>
 
       </View>
 

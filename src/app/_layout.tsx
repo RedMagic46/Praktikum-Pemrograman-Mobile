@@ -3,8 +3,11 @@ import { TouchableOpacity, View, ActivityIndicator, Text } from 'react-native';
 import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { CashierProvider } from '../context/CashierContext';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { NotificationReceiverProvider } from '../context/NotificationReceiverContext';
+import { NotificationBanner } from '../components/NotificationBanner';
 import { COLORS } from '../styles/posStyles';
 
 function RootNavigationLayout() {
@@ -170,16 +173,21 @@ function RootNavigationLayout() {
           }}
         />
       </Stack>
+      <NotificationBanner />
     </>
   );
 }
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <CashierProvider>
-        <RootNavigationLayout />
-      </CashierProvider>
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <CashierProvider>
+          <NotificationReceiverProvider>
+            <RootNavigationLayout />
+          </NotificationReceiverProvider>
+        </CashierProvider>
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }
