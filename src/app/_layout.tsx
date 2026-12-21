@@ -166,6 +166,23 @@ function RootNavigationLayout() {
         />
 
         <Stack.Screen
+          name="push-test"
+          options={{
+            title: 'Uji Push Jarak Jauh',
+            headerBackTitle: 'Katalog',
+            headerLeft: () => (
+              <TouchableOpacity
+                onPress={handleBackNavigation}
+                style={{ marginRight: 12, padding: 4 }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="arrow-back" size={24} color={COLORS.textPrimary} />
+              </TouchableOpacity>
+            ),
+          }}
+        />
+
+        <Stack.Screen
           name="receipt"
           options={{
             title: 'Struk Transaksi',

@@ -322,6 +322,31 @@ export default function CashierCatalogScreen() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: COLORS.surfaceSubtle,
+            paddingVertical: 8,
+            paddingHorizontal: 12,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            gap: 6,
+            marginTop: 8,
+          }}
+          onPress={() => router.push('/push-test')}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Buka Pengujian Push Jarak Jauh"
+        >
+          <Ionicons name="paper-plane-outline" size={16} color={COLORS.secondary} />
+          <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
+            Uji Push
+          </Text>
+        </TouchableOpacity>
+
             <View style={{ marginTop: 8}}>
               <Button title="Cek Baterai" onPress={() => router.push('/demo')}/>
             </View>
