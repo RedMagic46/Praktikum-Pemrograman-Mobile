@@ -346,11 +346,6 @@ export default function CashierCatalogScreen() {
             Uji Push
           </Text>
         </TouchableOpacity>
-
-            <View style={{ marginTop: 8}}>
-              <Button title="Cek Baterai" onPress={() => router.push('/demo')}/>
-            </View>
-
       </View>
 
       {/* Filter Kategori Menu Menggunakan .map() Loop */}

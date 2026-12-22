@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import type * as Notifications from 'expo-notifications';
 import type { PaymentMethod, ProductCategory } from '../types/cashier';
-// notif
+
 export const ALLOWED_NOTIFICATION_ROUTES = [
   '/',
   '/cart',

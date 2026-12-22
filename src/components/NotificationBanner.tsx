@@ -7,7 +7,6 @@ import { useAuth } from '../context/AuthContext';
 import { useNotificationReceiver } from '../context/NotificationReceiverContext';
 import { getRouteDisplayLabel } from '../utils/notificationRouting';
 import { COLORS } from '../styles/posStyles';
-//notif
 const AUTO_DISMISS_MS = 7000;
 
 export function NotificationBanner() {

@@ -17,7 +17,6 @@ import {
   navigateToNotificationTarget,
   resolveNotificationTarget,
 } from '../utils/notificationRouting';
-// yes
 // Configure foreground notification behavior at module top-level so banners
 // and sounds appear even when the app is actively open on screen.
 if (Platform.OS !== 'web') {
