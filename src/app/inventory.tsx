@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
   TextInput,
@@ -14,31 +15,29 @@ import {
   Image,
   Linking,
 } from 'react-native';
-import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useCashier } from '../context/CashierContext';
-import { Product, ProductCategory } from '../types/cashier';
+import { Product } from '../types/cashier';
 import { formatCurrency, filterProducts } from '../utils/cashierUtils';
-import { CATEGORIES } from '../data/products';
-import { fetchFakeStoreProducts } from '../data/fakeStoreApi';
 import { inventoryStyles } from '../styles/inventoryStyles';
 import { COLORS } from '../styles/posStyles';
 
 export default function InventoryScreen() {
-  const { products, addProduct, updateProduct, deleteProduct, adjustStock, syncApiProducts } =
-    useCashier();
-
-  function handleGoBack(): void {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/');
-    }
-  }
+  const {
+    categories,
+    products,
+    isLoadingData,
+    isMutating,
+    dataError,
+    refreshCatalog,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+    adjustStock,
+  } = useCashier();
 
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<ProductCategory>('Semua');
 
   const [modalVisible, setModalVisible] = useState<boolean>(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -46,7 +45,7 @@ export default function InventoryScreen() {
   const [formName, setFormName] = useState<string>('');
   const [formPrice, setFormPrice] = useState<string>('');
   const [formStock, setFormStock] = useState<string>('');
-  const [formCategory, setFormCategory] = useState<ProductCategory>('Makanan');
+  const [formCategoryId, setFormCategoryId] = useState<number>(0);
   const [formDescription, setFormDescription] = useState<string>('');
   const [formImageUri, setFormImageUri] = useState<string | undefined>(undefined);
 
@@ -57,45 +56,33 @@ export default function InventoryScreen() {
   const [filteredProducts, setFilteredProducts] = useState<Product[]>(products);
 
   useEffect(() => {
-    const hasExternalProducts = products.some((p) => Boolean(p.external));
-    if (!hasExternalProducts) {
-      fetchFakeStoreProducts()
-        .then((fetchedProducts) => {
-          syncApiProducts(fetchedProducts);
-        })
-        .catch(() => {
-        });
-    }
-  }, [products, syncApiProducts]);
-
-  useEffect(() => {
-    setFilteredProducts(filterProducts(products, selectedCategory, searchQuery));
-  }, [products, selectedCategory, searchQuery]);
+    setFilteredProducts(filterProducts(products, 'Semua', searchQuery));
+  }, [products, searchQuery]);
 
   useEffect(() => {
     if (editingProduct) {
       setFormName(editingProduct.name);
       setFormPrice(editingProduct.price.toString());
       setFormStock(editingProduct.stock.toString());
-      setFormCategory(editingProduct.category);
+      setFormCategoryId(editingProduct.categoryId);
       setFormDescription(editingProduct.description);
       setFormImageUri(editingProduct.imageUri);
     } else {
       setFormName('');
       setFormPrice('');
       setFormStock('');
-      setFormCategory('Makanan');
+      setFormCategoryId(categories[0]?.id ?? 0);
       setFormDescription('');
       setFormImageUri(undefined);
     }
-  }, [editingProduct]);
+  }, [editingProduct, categories]);
 
   function handleOpenAddModal(): void {
     setEditingProduct(null);
     setFormName('');
     setFormPrice('');
     setFormStock('');
-    setFormCategory('Makanan');
+    setFormCategoryId(categories[0]?.id ?? 0);
     setFormDescription('');
     setFormImageUri(undefined);
     setModalVisible(true);
@@ -136,9 +123,15 @@ export default function InventoryScreen() {
     }
   }
 
-  function handleSaveProduct(): void {
+  async function handleSaveProduct(): Promise<void> {
     if (!formName.trim()) {
       Alert.alert('Data Belum Lengkap', 'Nama produk wajib diisi.');
+      return;
+    }
+
+    const selectedCategoryObj = categories.find((c) => c.id === formCategoryId);
+    if (!selectedCategoryObj) {
+      Alert.alert('Kategori Belum Tersedia', 'Pilih kategori menu terlebih dahulu.');
       return;
     }
 
@@ -150,72 +143,95 @@ export default function InventoryScreen() {
       return;
     }
 
-    if (editingProduct) {
-      updateProduct({
-        ...editingProduct,
-        name: formName.trim(),
-        price: priceNum,
-        stock: stockNum,
-        category: formCategory,
-        description: formDescription.trim(),
-        imageUri: formImageUri,
-      });
-      Alert.alert('Sukses', `Menu "${formName}" berhasil diperbarui.`);
-    } else {
-      addProduct({
-        name: formName.trim(),
-        price: priceNum,
-        stock: stockNum,
-        category: formCategory,
-        description: formDescription.trim(),
-        imageUri: formImageUri,
-        iconName:
-          formCategory === 'Minuman'
-            ? 'cafe-outline'
-            : formCategory === 'Snack'
-              ? 'fast-food'
-              : formCategory === 'Paket'
-                ? 'gift-outline'
-                : 'restaurant',
-      });
-      Alert.alert('Sukses', `Menu "${formName}" berhasil ditambahkan.`);
+    try {
+      if (editingProduct) {
+        await updateProduct({
+          ...editingProduct,
+          categoryId: selectedCategoryObj.id,
+          category: selectedCategoryObj.name,
+          name: formName.trim(),
+          price: priceNum,
+          stock: stockNum,
+          description: formDescription.trim(),
+          imageUri: formImageUri,
+        });
+        Alert.alert('Sukses', `Menu "${formName.trim()}" berhasil diperbarui.`);
+      } else {
+        await addProduct({
+          categoryId: selectedCategoryObj.id,
+          category: selectedCategoryObj.name,
+          name: formName.trim(),
+          price: priceNum,
+          stock: stockNum,
+          description: formDescription.trim(),
+          imageUri: formImageUri,
+          iconName:
+            selectedCategoryObj.name === 'Minuman'
+              ? 'cafe-outline'
+              : selectedCategoryObj.name === 'Snack'
+                ? 'fast-food'
+                : selectedCategoryObj.name === 'Paket'
+                  ? 'gift-outline'
+                  : 'restaurant',
+        });
+        Alert.alert('Sukses', `Menu "${formName.trim()}" berhasil ditambahkan.`);
+      }
+      setModalVisible(false);
+    } catch (error) {
+      Alert.alert(
+        'Gagal Menyimpan',
+        error instanceof Error ? error.message : 'Terjadi kesalahan saat menyimpan ke Supabase.'
+      );
     }
-
-    setModalVisible(false);
   }
 
   function confirmDeleteProduct(product: Product): void {
     Alert.alert(
       'Hapus Menu',
-      `Yakin ingin menghapus menu "${product.name}" dari sistem KasirKu?`,
+      `Yakin ingin menghapus menu "${product.name}" dari Supabase?`,
       [
         { text: 'Batal', style: 'cancel' },
         {
           text: 'Hapus',
           style: 'destructive',
-          onPress: () => deleteProduct(product.id),
+          onPress: () => {
+            void deleteProduct(product.id).catch((error: unknown) => {
+              Alert.alert(
+                'Gagal Menghapus',
+                error instanceof Error ? error.message : 'Terjadi kesalahan.'
+              );
+            });
+          },
         },
       ]
     );
   }
 
+  function handleAdjustStock(productId: number, delta: number): void {
+    void adjustStock(productId, delta).catch((error: unknown) => {
+      Alert.alert(
+        'Gagal Mengubah Stok',
+        error instanceof Error ? error.message : 'Terjadi kesalahan.'
+      );
+    });
+  }
+
   function renderInventoryItem({ item }: { item: Product }) {
     const isCritical = item.stock <= 10;
-    const displayImageUri = item.imageUri || item.external?.image;
 
     return (
       <View style={inventoryStyles.inventoryCard}>
         <View style={inventoryStyles.cardTopRow}>
           <View style={inventoryStyles.iconBox}>
-            {displayImageUri ? (
+            {item.imageUri ? (
               <Image
-                source={{ uri: displayImageUri }}
+                source={{ uri: item.imageUri }}
                 style={{
-                  width: item.imageUri ? 44 : 32,
-                  height: item.imageUri ? 44 : 32,
-                  borderRadius: item.imageUri ? 8 : 0,
+                  width: 44,
+                  height: 44,
+                  borderRadius: 8,
                 }}
-                resizeMode={item.imageUri ? 'cover' : 'contain'}
+                resizeMode="cover"
                 accessibilityLabel={item.name}
               />
             ) : (
@@ -228,9 +244,7 @@ export default function InventoryScreen() {
           </View>
 
           <View style={inventoryStyles.cardMainInfo}>
-            <Text style={inventoryStyles.cardCategory}>
-              [{item.external ? `Fake Store · ${item.external.category}` : item.category}]
-            </Text>
+            <Text style={inventoryStyles.cardCategory}>[{item.category}]</Text>
             <Text style={inventoryStyles.cardTitle}>{item.name}</Text>
             <Text style={inventoryStyles.cardPrice}>
               {formatCurrency(item.price)}
@@ -244,7 +258,7 @@ export default function InventoryScreen() {
           <View style={inventoryStyles.stockControl}>
             <TouchableOpacity
               style={inventoryStyles.stockBtn}
-              onPress={() => adjustStock(item.id, -1)}
+              onPress={() => handleAdjustStock(item.id, -1)}
               activeOpacity={0.7}
             >
               <Ionicons name="remove" size={16} color={COLORS.textPrimary} />
@@ -262,7 +276,7 @@ export default function InventoryScreen() {
 
             <TouchableOpacity
               style={inventoryStyles.stockBtn}
-              onPress={() => adjustStock(item.id, 1)}
+              onPress={() => handleAdjustStock(item.id, 1)}
               activeOpacity={0.7}
             >
               <Ionicons name="add" size={16} color={COLORS.primary} />
@@ -348,6 +362,26 @@ export default function InventoryScreen() {
         </TouchableOpacity>
       </View>
 
+      {dataError && (
+        <TouchableOpacity
+          onPress={() => void refreshCatalog()}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            marginHorizontal: 16,
+            marginBottom: 8,
+            padding: 10,
+            borderRadius: 10,
+            backgroundColor: COLORS.dangerLight,
+          }}
+        >
+          <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
+          <Text style={{ flex: 1, marginLeft: 7, color: COLORS.danger, fontSize: 12 }}>
+            {dataError} Ketuk untuk coba lagi.
+          </Text>
+        </TouchableOpacity>
+      )}
+
       {/* Daftar Produk Inventory Menggunakan FlatList */}
       <FlatList
         data={filteredProducts}
@@ -355,6 +389,23 @@ export default function InventoryScreen() {
         renderItem={renderInventoryItem}
         contentContainerStyle={inventoryStyles.listContent}
         showsVerticalScrollIndicator={false}
+        ListEmptyComponent={
+          isLoadingData ? (
+            <View style={{ alignItems: 'center', paddingVertical: 32 }}>
+              <ActivityIndicator size="small" color={COLORS.primary} />
+              <Text style={{ marginTop: 8, fontSize: 13, color: COLORS.textMuted }}>
+                Memuat inventory dari Supabase...
+              </Text>
+            </View>
+          ) : (
+            <View style={{ alignItems: 'center', paddingVertical: 32 }}>
+              <Ionicons name="cube-outline" size={40} color={COLORS.textMuted} />
+              <Text style={{ marginTop: 8, fontSize: 13, color: COLORS.textMuted }}>
+                Belum ada menu di Supabase.
+              </Text>
+            </View>
+          )
+        }
       />
 
       {/* Modal Dialog Form Tambah / Edit Produk */}
@@ -392,30 +443,28 @@ export default function InventoryScreen() {
               <View style={inventoryStyles.formGroup}>
                 <Text style={inventoryStyles.formLabel}>Kategori</Text>
                 <View style={inventoryStyles.categoryChipRow}>
-                  {(['Makanan', 'Minuman', 'Snack', 'Paket'] as ProductCategory[]).map(
-                    (cat) => {
-                      const isSelected = formCategory === cat;
-                      return (
-                        <TouchableOpacity
-                          key={cat}
+                  {categories.map((cat) => {
+                    const isSelected = formCategoryId === cat.id;
+                    return (
+                      <TouchableOpacity
+                        key={cat.id}
+                        style={[
+                          inventoryStyles.modalCategoryChip,
+                          isSelected && inventoryStyles.modalCategoryChipActive,
+                        ]}
+                        onPress={() => setFormCategoryId(cat.id)}
+                      >
+                        <Text
                           style={[
-                            inventoryStyles.modalCategoryChip,
-                            isSelected && inventoryStyles.modalCategoryChipActive,
+                            inventoryStyles.modalCategoryChipText,
+                            isSelected && inventoryStyles.modalCategoryChipTextActive,
                           ]}
-                          onPress={() => setFormCategory(cat)}
                         >
-                          <Text
-                            style={[
-                              inventoryStyles.modalCategoryChipText,
-                              isSelected && inventoryStyles.modalCategoryChipTextActive,
-                            ]}
-                          >
-                            {cat}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    }
-                  )}
+                          {cat.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
 
@@ -541,13 +590,18 @@ export default function InventoryScreen() {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={inventoryStyles.saveBtn}
-                  onPress={handleSaveProduct}
+                  style={[inventoryStyles.saveBtn, isMutating && { opacity: 0.65 }]}
+                  onPress={() => void handleSaveProduct()}
+                  disabled={isMutating}
                   activeOpacity={0.8}
                 >
-                  <Text style={inventoryStyles.saveBtnText}>
-                    {editingProduct ? 'Simpan Perubahan' : 'Tambahkan Menu'}
-                  </Text>
+                  {isMutating ? (
+                    <ActivityIndicator size="small" color={COLORS.textLight} />
+                  ) : (
+                    <Text style={inventoryStyles.saveBtnText}>
+                      {editingProduct ? 'Simpan Perubahan' : 'Tambahkan Menu'}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               </View>
             </ScrollView>

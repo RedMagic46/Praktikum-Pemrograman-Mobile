@@ -45,7 +45,8 @@
           "photosPermission": "Izinkan KasirKu mengakses galeri foto untuk menambahkan gambar menu."
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-notifications"
     ]
   }
 }

@@ -52,7 +52,7 @@ export function filterProducts(
     const matchSearch =
       product.name.toLowerCase().includes(query) ||
       product.description.toLowerCase().includes(query) ||
-      Boolean(product.external?.category.toLowerCase().includes(query));
+      product.category.toLowerCase().includes(query);
 
     return matchCategory && matchSearch;
   });

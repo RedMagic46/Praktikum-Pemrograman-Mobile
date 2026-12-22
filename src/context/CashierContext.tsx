@@ -1,7 +1,30 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
-import { Product, CartItem, Transaction, PaymentMethod, TransactionItem } from '../types/cashier';
-import { INITIAL_PRODUCTS } from '../data/products';
-import { FakeStoreProduct, convertFakeStorePriceToIdr } from '../data/fakeStoreApi';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useEffect,
+  ReactNode,
+} from 'react';
+import {
+  Product,
+  ProductInput,
+  CategoryItem,
+  CartItem,
+  Transaction,
+  PaymentMethod,
+  TransactionItem,
+} from '../types/cashier';
+import { useAuth } from './AuthContext';
+import {
+  fetchCategories,
+  fetchProducts,
+  createProductInDb,
+  updateProductInDb,
+  deleteProductInDb,
+  updateProductStockInDb,
+  saveTransactionAndDeductStock,
+} from '../services/supabaseDataService';
 import {
   calculateSubtotal,
   calculateTax,
@@ -12,9 +35,14 @@ import {
 } from '../utils/cashierUtils';
 
 interface CashierContextType {
+  categories: CategoryItem[];
   products: Product[];
   cart: CartItem[];
   lastTransaction: Transaction | null;
+  isLoadingData: boolean;
+  isMutating: boolean;
+  dataError: string | null;
+  refreshCatalog: () => Promise<void>;
   addToCart: (product: Product) => void;
   removeFromCart: (productId: number) => void;
   updateQuantity: (productId: number, delta: number) => void;
@@ -23,13 +51,12 @@ interface CashierContextType {
     paymentMethod: PaymentMethod,
     cashPaid: number,
     cashierName?: string
-  ) => Transaction;
+  ) => Promise<Transaction>;
   resetTransaction: () => void;
-  addProduct: (newProduct: Omit<Product, 'id'>) => void;
-  updateProduct: (updatedProduct: Product) => void;
-  deleteProduct: (productId: number) => void;
-  adjustStock: (productId: number, delta: number) => void;
-  syncApiProducts: (apiProducts: FakeStoreProduct[]) => void;
+  addProduct: (newProduct: ProductInput) => Promise<void>;
+  updateProduct: (updatedProduct: Product) => Promise<void>;
+  deleteProduct: (productId: number) => Promise<void>;
+  adjustStock: (productId: number, delta: number) => Promise<void>;
 }
 
 const CashierContext = createContext<CashierContextType | undefined>(undefined);
@@ -39,9 +66,53 @@ interface CashierProviderProps {
 }
 
 export function CashierProvider({ children }: CashierProviderProps) {
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const { session, user, isLoading: isAuthLoading } = useAuth();
+
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [lastTransaction, setLastTransaction] = useState<Transaction | null>(null);
+  const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
+  const [isMutating, setIsMutating] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const refreshCatalog = useCallback(async (): Promise<void> => {
+    setIsLoadingData(true);
+    setDataError(null);
+
+    try {
+      const [loadedCategories, loadedProducts] = await Promise.all([
+        fetchCategories(),
+        fetchProducts(),
+      ]);
+      setCategories(loadedCategories);
+      setProducts(loadedProducts);
+    } catch (err) {
+      setDataError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memuat data katalog dari Supabase.'
+      );
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthLoading) {
+      return;
+    }
+
+    if (!session && !user) {
+      setCategories([]);
+      setProducts([]);
+      setCart([]);
+      setDataError(null);
+      return;
+    }
+
+    void refreshCatalog();
+  }, [session, user, isAuthLoading, refreshCatalog]);
 
   function addToCart(product: Product): void {
     if (product.stock <= 0) {
@@ -62,9 +133,8 @@ export function CashierProvider({ children }: CashierProviderProps) {
           quantity: updated[existingIndex].quantity + 1,
         };
         return updated;
-      } else {
-        return [...prevCart, { product, quantity: 1 }];
       }
+      return [...prevCart, { product, quantity: 1 }];
     });
   }
 
@@ -93,26 +163,15 @@ export function CashierProvider({ children }: CashierProviderProps) {
     setCart([]);
   }
 
-  function completeCheckout(
+  async function completeCheckout(
     paymentMethod: PaymentMethod,
     cashPaid: number,
     cashierName?: string
-  ): Transaction {
+  ): Promise<Transaction> {
     const subtotal = calculateSubtotal(cart);
     const tax = calculateTax(subtotal);
     const grandTotal = calculateGrandTotal(subtotal, tax);
     const change = calculateChange(cashPaid, grandTotal);
-
-    setProducts((currentProducts) =>
-      currentProducts.map((p) => {
-        const cartMatch = cart.find((c) => c.product.id === p.id);
-        if (cartMatch) {
-          const newStock = Math.max(0, p.stock - cartMatch.quantity);
-          return { ...p, stock: newStock };
-        }
-        return p;
-      })
-    );
 
     const transactionItems: TransactionItem[] = cart.map((cartItem) => ({
       id: cartItem.product.id,
@@ -122,120 +181,142 @@ export function CashierProvider({ children }: CashierProviderProps) {
       subtotal: cartItem.product.price * cartItem.quantity,
     }));
 
-    const newTransaction: Transaction = {
-      id: Date.now().toString(),
-      invoiceNumber: generateInvoiceNumber(),
-      date: formatTransactionDate(new Date()),
-      items: transactionItems,
-      subtotal,
-      tax,
-      total: grandTotal,
-      paymentMethod,
-      cashPaid,
-      change,
-      cashierName: cashierName || 'Kasir 01',
-    };
+    const stockUpdates = cart.map((cartItem) => {
+      const matched = products.find((p) => p.id === cartItem.product.id);
+      const currentStock = matched ? matched.stock : cartItem.product.stock;
+      return {
+        productId: cartItem.product.id,
+        newStock: Math.max(0, currentStock - cartItem.quantity),
+      };
+    });
 
-    setLastTransaction(newTransaction);
-    setCart([]);
-    return newTransaction;
+    setIsMutating(true);
+    try {
+      const savedTransaction = await saveTransactionAndDeductStock({
+        invoiceNumber: generateInvoiceNumber(),
+        formattedDate: formatTransactionDate(new Date()),
+        items: transactionItems,
+        subtotal,
+        tax,
+        total: grandTotal,
+        paymentMethod,
+        cashPaid,
+        change,
+        cashierName: cashierName || 'Kasir 01',
+        userId: user?.id ?? null,
+        stockUpdates,
+      });
+
+      setProducts((currentProducts) =>
+        currentProducts.map((p) => {
+          const update = stockUpdates.find((u) => u.productId === p.id);
+          return update ? { ...p, stock: update.newStock } : p;
+        })
+      );
+
+      setLastTransaction(savedTransaction);
+      setCart([]);
+      return savedTransaction;
+    } finally {
+      setIsMutating(false);
+    }
   }
 
   function resetTransaction(): void {
     setLastTransaction(null);
   }
 
-  function addProduct(newProductData: Omit<Product, 'id'>): void {
-    setProducts((currentProducts) => {
-      const nextId =
-        currentProducts.length > 0
-          ? Math.max(...currentProducts.map((p) => p.id)) + 1
-          : 1;
-
-      const newProduct: Product = {
-        ...newProductData,
-        id: nextId,
-      };
-
-      return [newProduct, ...currentProducts];
-    });
+  async function addProduct(newProductData: ProductInput): Promise<void> {
+    setIsMutating(true);
+    try {
+      const created = await createProductInDb(newProductData);
+      setProducts((currentProducts) => [created, ...currentProducts]);
+    } finally {
+      setIsMutating(false);
+    }
   }
 
-  function updateProduct(updatedProduct: Product): void {
-    setProducts((currentProducts) =>
-      currentProducts.map((p) => (p.id === updatedProduct.id ? updatedProduct : p))
-    );
+  async function updateProduct(updatedProduct: Product): Promise<void> {
+    setIsMutating(true);
+    try {
+      const saved = await updateProductInDb(updatedProduct);
+      setProducts((currentProducts) =>
+        currentProducts.map((p) => (p.id === saved.id ? saved : p))
+      );
 
+      setCart((currentCart) =>
+        currentCart
+          .map((item) =>
+            item.product.id === saved.id
+              ? {
+                  ...item,
+                  product: saved,
+                  quantity: Math.min(item.quantity, saved.stock),
+                }
+              : item
+          )
+          .filter((item) => item.quantity > 0)
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
+  async function deleteProduct(productId: number): Promise<void> {
+    setIsMutating(true);
+    try {
+      await deleteProductInDb(productId);
+      setProducts((currentProducts) =>
+        currentProducts.filter((p) => p.id !== productId)
+      );
+      setCart((currentCart) =>
+        currentCart.filter((item) => item.product.id !== productId)
+      );
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
+  async function adjustStock(productId: number, delta: number): Promise<void> {
+    const target = products.find((p) => p.id === productId);
+    if (!target) {
+      return;
+    }
+
+    const updatedStock = Math.max(0, target.stock + delta);
+    await updateProductStockInDb(productId, updatedStock);
+
+    setProducts((currentProducts) =>
+      currentProducts.map((p) =>
+        p.id === productId ? { ...p, stock: updatedStock } : p
+      )
+    );
     setCart((currentCart) =>
-      currentCart.map((item) =>
-        item.product.id === updatedProduct.id
-          ? {
-              ...item,
-              product: updatedProduct,
-              quantity: Math.min(item.quantity, updatedProduct.stock),
-            }
-          : item
-      ).filter((item) => item.quantity > 0)
+      currentCart
+        .map((item) =>
+          item.product.id === productId
+            ? {
+                ...item,
+                product: { ...item.product, stock: updatedStock },
+                quantity: Math.min(item.quantity, updatedStock),
+              }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
     );
   }
-
-  function deleteProduct(productId: number): void {
-    setProducts((currentProducts) =>
-      currentProducts.filter((p) => p.id !== productId)
-    );
-    setCart((currentCart) =>
-      currentCart.filter((item) => item.product.id !== productId)
-    );
-  }
-
-  function adjustStock(productId: number, delta: number): void {
-    setProducts((currentProducts) =>
-      currentProducts.map((p) => {
-        if (p.id === productId) {
-          const updatedStock = Math.max(0, p.stock + delta);
-          return { ...p, stock: updatedStock };
-        }
-        return p;
-      })
-    );
-  }
-
-  const syncApiProducts = useCallback((apiProducts: FakeStoreProduct[]): void => {
-    setProducts((currentProducts) => {
-      const mappedApiProducts: Product[] = apiProducts.map((apiItem) => {
-        const productId = -apiItem.id;
-        const existing = currentProducts.find((p) => p.id === productId);
-        if (existing) {
-          return existing;
-        }
-
-        return {
-          id: productId,
-          name: apiItem.title.trim(),
-          price: convertFakeStorePriceToIdr(apiItem.price),
-          category: 'Semua',
-          stock: Math.max(5, Math.min(99, Math.round(apiItem.rating.count / 5))),
-          description: apiItem.description,
-          iconName: 'pricetag-outline',
-          external: {
-            category: apiItem.category,
-            image: apiItem.image,
-            rating: apiItem.rating,
-          },
-        };
-      });
-
-      const localOnly = currentProducts.filter((p) => !p.external);
-      return [...localOnly, ...mappedApiProducts];
-    });
-  }, []);
 
   return (
     <CashierContext.Provider
       value={{
+        categories,
         products,
         cart,
         lastTransaction,
+        isLoadingData,
+        isMutating,
+        dataError,
+        refreshCatalog,
         addToCart,
         removeFromCart,
         updateQuantity,
@@ -246,7 +327,6 @@ export function CashierProvider({ children }: CashierProviderProps) {
         updateProduct,
         deleteProduct,
         adjustStock,
-        syncApiProducts,
       }}
     >
       {children}

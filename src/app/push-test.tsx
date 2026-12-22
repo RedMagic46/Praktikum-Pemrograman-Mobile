@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
   EXPO_PUSH_SEND_URL,
@@ -39,12 +40,21 @@ const EXPO_PUSH_TOOL_STEPS = [
 ];
 
 export default function RemotePushTestScreen() {
+  const params = useLocalSearchParams<{ token?: string }>();
   const defaultPreset = KASIRKU_REMOTE_PUSH_PRESETS[0];
 
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     defaultPreset.id
   );
-  const [expoPushToken, setExpoPushToken] = useState<string>('');
+  const [expoPushToken, setExpoPushToken] = useState<string>(
+    typeof params.token === 'string' ? params.token : ''
+  );
+
+  useEffect(() => {
+    if (typeof params.token === 'string' && params.token.trim().length > 0) {
+      setExpoPushToken(params.token.trim());
+    }
+  }, [params.token]);
   const [title, setTitle] = useState<string>(defaultPreset.title);
   const [body, setBody] = useState<string>(defaultPreset.body);
   const [jsonDataText, setJsonDataText] = useState<string>(

@@ -1,10 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import * as Battery from 'expo-battery';
 import {
   ActivityIndicator,
-  Button,
   Modal,
-
   View,
   Text,
   TextInput,
@@ -18,13 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useCashier } from '../context/CashierContext';
 import { useAuth } from '../context/AuthContext';
-import {
-  FAKE_STORE_USD_TO_IDR,
-  FakeStoreProduct,
-  fetchFakeStoreProducts,
-} from '../data/fakeStoreApi';
-import { CATEGORIES } from '../data/products';
-import { Product, ProductCategory } from '../types/cashier';
+import { CategoryItem, Product, ProductCategory } from '../types/cashier';
 import {
   formatCurrency,
   filterProducts,
@@ -33,15 +24,25 @@ import {
 } from '../utils/cashierUtils';
 import { posStyles, COLORS } from '../styles/posStyles';
 
+const ALL_CATEGORY_CHIP: CategoryItem = {
+  id: 0,
+  name: 'Semua',
+  icon: 'apps-outline',
+};
+
 export default function CashierCatalogScreen() {
-  const { products, cart, addToCart, syncApiProducts } = useCashier();
+  const {
+    categories,
+    products,
+    cart,
+    isLoadingData,
+    dataError,
+    refreshCatalog,
+    addToCart,
+  } = useCashier();
   const { cashierName, cashierEmail, signOut, isSubmitting } = useAuth();
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [isConfirmingSignOut, setIsConfirmingSignOut] = useState(false);
-  const [apiProducts, setApiProducts] = useState<FakeStoreProduct[]>([]);
-  const [apiLoading, setApiLoading] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
-  const [apiRequestVersion, setApiRequestVersion] = useState(0);
 
   const params = useLocalSearchParams<{ category?: ProductCategory }>();
 
@@ -56,43 +57,10 @@ export default function CashierCatalogScreen() {
     }
   }, [params.category, selectedCategory]);
 
-  useEffect(() => {
-    let active = true;
-
-    async function loadApiProducts() {
-      try {
-        const fetchedProducts = await fetchFakeStoreProducts();
-        if (active) {
-          setApiProducts(fetchedProducts);
-          syncApiProducts(fetchedProducts);
-          setApiError(null);
-        }
-      } catch (requestError) {
-        if (active) {
-          setApiError(
-            requestError instanceof Error
-              ? requestError.message
-              : 'Terjadi kesalahan yang tidak diketahui.'
-          );
-        }
-      } finally {
-        if (active) {
-          setApiLoading(false);
-        }
-      }
-    }
-
-    void loadApiProducts();
-    return () => {
-      active = false;
-    };
-  }, [apiRequestVersion, syncApiProducts]);
-
-  function reloadApiProducts(): void {
-    setApiLoading(true);
-    setApiError(null);
-    setApiRequestVersion((version) => version + 1);
-  }
+  const categoryChips = useMemo<CategoryItem[]>(
+    () => [ALL_CATEGORY_CHIP, ...categories],
+    [categories]
+  );
 
   const filteredProducts = useMemo((): Product[] => {
     return filterProducts(products, selectedCategory, searchQuery);
@@ -107,22 +75,20 @@ export default function CashierCatalogScreen() {
   const cartSubtotal: number = calculateSubtotal(cart);
 
   function renderProductItem({ item }: { item: Product }) {
-    const isApiProduct = Boolean(item.external);
-    const isLowStock = !isApiProduct && item.stock <= 12;
-    const displayImageUri = item.imageUri || item.external?.image;
+    const isLowStock = item.stock <= 12;
 
     return (
       <View style={posStyles.productCard}>
         <View style={posStyles.productIconBox}>
-          {displayImageUri ? (
+          {item.imageUri ? (
             <Image
-              source={{ uri: displayImageUri }}
+              source={{ uri: item.imageUri }}
               style={{
-                width: item.imageUri ? 54 : 48,
-                height: item.imageUri ? 54 : 48,
-                borderRadius: item.imageUri ? 10 : 0,
+                width: 54,
+                height: 54,
+                borderRadius: 10,
               }}
-              resizeMode={item.imageUri ? 'cover' : 'contain'}
+              resizeMode="cover"
               accessibilityLabel={item.name}
             />
           ) : (
@@ -131,9 +97,7 @@ export default function CashierCatalogScreen() {
         </View>
 
         <View style={posStyles.productDetails}>
-          <Text style={posStyles.productCategoryTag}>
-            [{item.external ? `Fake Store · ${item.external.category}` : item.category}]
-          </Text>
+          <Text style={posStyles.productCategoryTag}>[{item.category}]</Text>
           <Text style={posStyles.productName}>{item.name}</Text>
           <Text style={posStyles.productDescription} numberOfLines={2}>
             {item.description}
@@ -144,41 +108,25 @@ export default function CashierCatalogScreen() {
               {formatCurrency(item.price)}
             </Text>
 
-            {/* Penerapan Inline Styles dinamis berdasarkan status stok */}
-            {isApiProduct ? (
-              <View style={{ alignItems: 'flex-end' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                  <Ionicons name="star" size={13} color={COLORS.accent} />
-                  <Text style={posStyles.stockText}>
-                    {item.external?.rating.rate.toFixed(1)} (
-                    {item.external?.rating.count}) · Stok: {item.stock}
-                  </Text>
-                </View>
-                <Text style={{ color: COLORS.textMuted, fontSize: 10, marginTop: 3 }}>
-                  Kurs demo 1 USD = {formatCurrency(FAKE_STORE_USD_TO_IDR)}
-                </Text>
-              </View>
-            ) : (
-              <View
+            <View
+              style={[
+                posStyles.stockBadge,
+                {
+                  backgroundColor: isLowStock ? '#FEE2E2' : '#ECFDF5',
+                  borderColor: isLowStock ? '#FCA5A5' : '#A7F3D0',
+                  borderWidth: 1,
+                },
+              ]}
+            >
+              <Text
                 style={[
-                  posStyles.stockBadge,
-                  {
-                    backgroundColor: isLowStock ? '#FEE2E2' : '#ECFDF5',
-                    borderColor: isLowStock ? '#FCA5A5' : '#A7F3D0',
-                    borderWidth: 1,
-                  },
+                  posStyles.stockText,
+                  { color: isLowStock ? '#DC2626' : '#059669' },
                 ]}
               >
-                <Text
-                  style={[
-                    posStyles.stockText,
-                    { color: isLowStock ? '#DC2626' : '#059669' },
-                  ]}
-                >
-                  {isLowStock ? `Sisa: ${item.stock}` : `Stok: ${item.stock}`}
-                </Text>
-              </View>
-            )}
+                {isLowStock ? `Sisa: ${item.stock}` : `Stok: ${item.stock}`}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -253,7 +201,7 @@ export default function CashierCatalogScreen() {
           />
           <TextInput
             style={posStyles.searchInput}
-            placeholder="Cari menu atau produk Fake Store..."
+            placeholder="Cari menu di katalog..."
             placeholderTextColor={COLORS.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -322,30 +270,57 @@ export default function CashierCatalogScreen() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: COLORS.surfaceSubtle,
-            paddingVertical: 8,
-            paddingHorizontal: 12,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: COLORS.border,
-            gap: 6,
-            marginTop: 8,
-          }}
-          onPress={() => router.push('/push-test')}
-          activeOpacity={0.75}
-          accessibilityRole="button"
-          accessibilityLabel="Buka Pengujian Push Jarak Jauh"
-        >
-          <Ionicons name="paper-plane-outline" size={16} color={COLORS.secondary} />
-          <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
-            Uji Push
-          </Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: COLORS.surfaceSubtle,
+              paddingVertical: 8,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: COLORS.border,
+              gap: 6,
+            }}
+            onPress={() => router.push('/notifications')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Buka Notifikasi dan Token Push"
+          >
+            <Ionicons name="notifications-outline" size={16} color={COLORS.primaryDark} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primaryDark }}>
+              Notifikasi
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: COLORS.surfaceSubtle,
+              paddingVertical: 8,
+              paddingHorizontal: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: COLORS.border,
+              gap: 6,
+            }}
+            onPress={() => router.push('/push-test')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Buka Pengujian Push Jarak Jauh"
+          >
+            <Ionicons name="paper-plane-outline" size={16} color={COLORS.secondary} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
+              Uji Push
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Filter Kategori Menu Menggunakan .map() Loop */}
@@ -355,7 +330,7 @@ export default function CashierCatalogScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={posStyles.categoryListContent}
         >
-          {CATEGORIES.map((category) => {
+          {categoryChips.map((category) => {
             const isSelected = selectedCategory === category.name;
             return (
               <TouchableOpacity
@@ -399,30 +374,30 @@ export default function CashierCatalogScreen() {
           </Text>
         </View>
         <TouchableOpacity
-          onPress={reloadApiProducts}
+          onPress={() => void refreshCatalog()}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Muat ulang produk API"
+          accessibilityLabel="Muat ulang data Supabase"
           style={{ flexDirection: 'row', alignItems: 'center', gap: 5, padding: 6 }}
         >
-          {apiLoading ? (
+          {isLoadingData ? (
             <ActivityIndicator size="small" color={COLORS.secondary} />
           ) : (
             <Ionicons
-              name={apiError ? 'alert-circle-outline' : 'refresh'}
+              name={dataError ? 'alert-circle-outline' : 'refresh'}
               size={17}
-              color={apiError ? COLORS.danger : COLORS.secondary}
+              color={dataError ? COLORS.danger : COLORS.secondary}
             />
           )}
           <Text style={{ color: COLORS.secondary, fontSize: 11, fontWeight: '700' }}>
-            API {apiProducts.length > 0 ? `· ${apiProducts.length}` : ''}
+            Muat Ulang
           </Text>
         </TouchableOpacity>
       </View>
 
-      {apiError && (
+      {dataError && (
         <TouchableOpacity
-          onPress={reloadApiProducts}
+          onPress={() => void refreshCatalog()}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -435,7 +410,7 @@ export default function CashierCatalogScreen() {
         >
           <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
           <Text style={{ flex: 1, marginLeft: 7, color: COLORS.danger, fontSize: 12 }}>
-            Gagal memuat produk API: {apiError} Ketuk untuk mencoba lagi.
+            {dataError} Ketuk untuk mencoba lagi.
           </Text>
         </TouchableOpacity>
       )}

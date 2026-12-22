@@ -85,8 +85,8 @@ export default function CartCheckoutScreen() {
     setIsProcessing(true);
 
     processPaymentTransaction(paymentMethod, cashPaidAmount, grandTotal)
-      .then((result) => {
-        completeCheckout(paymentMethod, cashPaidAmount, cashierName);
+      .then(async (result) => {
+        await completeCheckout(paymentMethod, cashPaidAmount, cashierName);
         Alert.alert('Pembayaran Berhasil', result.message);
         router.replace('/receipt');
       })
@@ -121,11 +121,11 @@ export default function CartCheckoutScreen() {
     return (
       <View style={cartStyles.cartItemCard}>
         <View style={cartStyles.itemIconWrapper}>
-          {item.product.external ? (
+          {item.product.imageUri ? (
             <Image
-              source={{ uri: item.product.external.image }}
-              style={{ width: 36, height: 36 }}
-              resizeMode="contain"
+              source={{ uri: item.product.imageUri }}
+              style={{ width: 36, height: 36, borderRadius: 6 }}
+              resizeMode="cover"
               accessibilityLabel={item.product.name}
             />
           ) : (

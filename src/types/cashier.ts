@@ -1,9 +1,10 @@
-export type ProductCategory = 'Semua' | 'Makanan' | 'Minuman' | 'Snack' | 'Paket';
+export type ProductCategory = string;
 
 export type PaymentMethod = 'TUNAI' | 'QRIS' | 'DEBIT';
 
 export interface Product {
   readonly id: number;
+  categoryId: number;
   name: string;
   price: number;
   category: ProductCategory;
@@ -11,14 +12,17 @@ export interface Product {
   description: string;
   iconName: string;
   imageUri?: string;
-  external?: {
-    category: string;
-    image: string;
-    rating: {
-      rate: number;
-      count: number;
-    };
-  };
+}
+
+export interface ProductInput {
+  categoryId: number;
+  name: string;
+  price: number;
+  category: ProductCategory;
+  stock: number;
+  description: string;
+  iconName: string;
+  imageUri?: string;
 }
 
 export interface CartItem {
@@ -49,7 +53,7 @@ export interface Transaction {
 }
 
 export interface CategoryItem {
-  id: string;
+  id: number;
   name: ProductCategory;
   icon: string;
 }
