@@ -31,16 +31,34 @@ export async function ensureAndroidNotificationChannel(): Promise<boolean> {
     return false;
   }
 
-  await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
-    name: 'Notifikasi KasirKu',
-    description: 'Saluran utama untuk pengingat lokal dan push notification KasirKu.',
-    importance: AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#059669',
-    sound: 'default',
-  });
-
-  return true;
+  try {
+    await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
+      name: 'Notifikasi KasirKu',
+      description: 'Saluran utama untuk pengingat lokal dan push notification KasirKu.',
+      importance: AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#059669',
+    });
+    return true;
+  } catch (firstError) {
+    console.warn(
+      'Pengaturan channel notifikasi lengkap gagal, mencoba konfigurasi minimal:',
+      firstError
+    );
+    try {
+      await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
+        name: 'Notifikasi KasirKu',
+        importance: AndroidImportance.MAX,
+      });
+      return true;
+    } catch (fallbackError) {
+      console.warn(
+        'Gagal membuat channel notifikasi Android (kemungkinan keterbatasan versi Expo Go):',
+        fallbackError
+      );
+      return false;
+    }
+  }
 }
 
 export async function getNotificationPermissionStatus(): Promise<PushPermissionResult> {
@@ -117,18 +135,18 @@ export async function registerForPushNotificationsAsync(): Promise<PushTokenRegi
     };
   }
 
-  const channelConfigured = await ensureAndroidNotificationChannel();
-
   const permission = await requestNotificationPermission();
   if (!permission.granted) {
     return {
       ok: false,
-      channelConfigured,
+      channelConfigured: Platform.OS !== 'android',
       message: permission.canAskAgain
         ? 'Izin notifikasi belum diberikan. Silakan izinkan notifikasi agar perangkat dapat menerima push notification.'
         : 'Izin notifikasi ditolak permanen. Aktifkan izin melalui Pengaturan perangkat.',
     };
   }
+
+  const channelConfigured = await ensureAndroidNotificationChannel();
 
   const projectId = getExpoProjectId();
 
@@ -148,15 +166,23 @@ export async function registerForPushNotificationsAsync(): Promise<PushTokenRegi
     const detail =
       error instanceof Error ? error.message : 'Gagal mengambil Expo Push Token.';
 
-    const hint = !projectId
-      ? ' Pastikan aplikasi dijalankan di perangkat fisik (bukan emulator) atau konfigurasi EAS projectId di app.json.'
-      : '';
+    const hints: string[] = [];
+    if (!projectId) {
+      hints.push('EAS projectId belum dikonfigurasi di app.json (extra.eas.projectId).');
+    }
+    if (Platform.OS === 'android') {
+      hints.push(
+        'Pada Expo Go Android (SDK 53+), remote push token dibatasi dan memerlukan Development Build dengan konfigurasi FCM.'
+      );
+    }
+
+    const hintText = hints.length > 0 ? ` ${hints.join(' ')}` : '';
 
     return {
       ok: false,
       projectId,
       channelConfigured,
-      message: `${detail}${hint}`,
+      message: `${detail}${hintText}`,
     };
   }
 }

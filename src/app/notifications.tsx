@@ -123,6 +123,12 @@ export default function NotificationsScreen() {
       } else {
         setTokenFeedback({ type: 'error', text: result.message });
       }
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Terjadi kesalahan saat mendaftarkan token notifikasi.';
+      setTokenFeedback({ type: 'error', text: message });
     } finally {
       setIsRegistering(false);
     }
