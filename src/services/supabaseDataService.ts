@@ -1,14 +1,29 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
+  Branch,
+  BranchInput,
   CategoryItem,
+  LowStockAlertItem,
+  ManagedUser,
   PaymentMethod,
   Product,
   ProductInput,
   Transaction,
   TransactionItem,
+  UserRole,
 } from '../types/cashier';
+import { formatTransactionDate } from '../utils/cashierUtils';
 
 export const PRODUCT_IMAGES_BUCKET = 'product-images';
+
+interface BranchRow {
+  id: number;
+  name: string;
+  address: string;
+  phone: string;
+  latitude: number;
+  longitude: number;
+}
 
 interface CategoryRow {
   id: number;
@@ -26,7 +41,39 @@ interface ProductRow {
   description: string;
   icon_name: string;
   image_url: string | null;
+  barcode: string | null;
   categories?: { id: number; name: string } | { id: number; name: string }[] | null;
+}
+
+interface BranchStockRow {
+  branch_id: number;
+  product_id: number;
+  stock: number;
+}
+
+interface TransactionItemRow {
+  id: number;
+  product_id: number | null;
+  product_name: string;
+  unit_price: number;
+  quantity: number;
+  subtotal: number;
+}
+
+interface TransactionRow {
+  id: string;
+  invoice_number: string;
+  payment_method: PaymentMethod;
+  subtotal: number;
+  tax: number;
+  total: number;
+  cash_paid: number;
+  change: number;
+  cashier_name: string;
+  branch_id: number | null;
+  created_at: string;
+  branches?: { id: number; name: string } | { id: number; name: string }[] | null;
+  transaction_items?: TransactionItemRow[] | null;
 }
 
 function assertSupabaseReady(): void {
@@ -37,7 +84,16 @@ function assertSupabaseReady(): void {
   }
 }
 
-function mapProductRow(row: ProductRow, fallbackCategoryName?: string): Product {
+function normalizeBarcode(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
+function mapProductRow(
+  row: ProductRow,
+  fallbackCategoryName?: string,
+  overrideStock?: number
+): Product {
   const joinedCategory = Array.isArray(row.categories)
     ? row.categories[0]
     : row.categories;
@@ -48,15 +104,27 @@ function mapProductRow(row: ProductRow, fallbackCategoryName?: string): Product 
     name: row.name,
     price: row.price,
     category: joinedCategory?.name ?? fallbackCategoryName ?? 'Lainnya',
-    stock: row.stock,
+    stock: typeof overrideStock === 'number' ? overrideStock : row.stock,
     description: row.description ?? '',
     iconName: row.icon_name || 'restaurant',
     imageUri: row.image_url ?? undefined,
+    barcode: row.barcode ?? undefined,
   };
 }
 
 function isRemoteUrl(uri: string): boolean {
   return uri.startsWith('http://') || uri.startsWith('https://');
+}
+
+function extractStoragePathFromPublicUrl(url: string): string | null {
+  const marker = `/object/public/${PRODUCT_IMAGES_BUCKET}/`;
+  const idx = url.indexOf(marker);
+  if (idx === -1) {
+    return null;
+  }
+  const pathWithQuery = url.slice(idx + marker.length);
+  const cleanPath = pathWithQuery.split('?')[0];
+  return cleanPath ? decodeURIComponent(cleanPath) : null;
 }
 
 function guessImageMeta(uri: string): { ext: string; contentType: string } {
@@ -84,6 +152,9 @@ export async function uploadProductImage(localUri: string): Promise<string> {
   const filePath = `menu-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
   const response = await fetch(localUri);
+  if (!response.ok) {
+    throw new Error(`Gagal membaca file gambar lokal (status ${response.status}).`);
+  }
   const arrayBuffer = await response.arrayBuffer();
 
   const { error: uploadError } = await supabase.storage
@@ -104,6 +175,136 @@ export async function uploadProductImage(localUri: string): Promise<string> {
   return data.publicUrl;
 }
 
+export async function deleteProductImageByUrl(imageUrl?: string | null): Promise<void> {
+  if (!imageUrl || !isSupabaseConfigured) {
+    return;
+  }
+
+  const filePath = extractStoragePathFromPublicUrl(imageUrl);
+  if (!filePath) {
+    return;
+  }
+
+  const { error } = await supabase.storage
+    .from(PRODUCT_IMAGES_BUCKET)
+    .remove([filePath]);
+
+  if (error) {
+    console.warn('Gagal menghapus gambar lama dari Storage:', error.message);
+  }
+}
+
+// ============================================================================
+// Cabang (Branches)
+// ============================================================================
+export async function fetchBranches(): Promise<Branch[]> {
+  assertSupabaseReady();
+
+  const { data, error } = await supabase
+    .from('branches')
+    .select('id, name, address, phone, latitude, longitude')
+    .order('id', { ascending: true });
+
+  if (error) {
+    throw new Error(`Gagal memuat daftar cabang: ${error.message}`);
+  }
+
+  return ((data ?? []) as BranchRow[]).map((row) => ({
+    id: row.id,
+    name: row.name,
+    address: row.address ?? '',
+    phone: row.phone ?? '',
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+  }));
+}
+
+export async function createBranchInDb(input: BranchInput): Promise<Branch> {
+  assertSupabaseReady();
+
+  const { data, error } = await supabase
+    .from('branches')
+    .insert({
+      name: input.name.trim(),
+      address: input.address.trim(),
+      phone: input.phone.trim(),
+      latitude: input.latitude,
+      longitude: input.longitude,
+    })
+    .select('id, name, address, phone, latitude, longitude')
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Gagal menambah cabang: ${error?.message ?? 'Data tidak dikembalikan.'}`);
+  }
+
+  const branch = data as BranchRow;
+  // Inisialisasi baris stok 0 untuk produk yang sudah ada di cabang baru
+  const { data: existingProducts } = await supabase.from('products').select('id');
+  if (existingProducts && existingProducts.length > 0) {
+    await supabase.from('branch_stocks').upsert(
+      existingProducts.map((p: { id: number }) => ({
+        branch_id: branch.id,
+        product_id: p.id,
+        stock: 0,
+      })),
+      { onConflict: 'branch_id,product_id' }
+    );
+  }
+
+  return {
+    id: branch.id,
+    name: branch.name,
+    address: branch.address ?? '',
+    phone: branch.phone ?? '',
+    latitude: Number(branch.latitude),
+    longitude: Number(branch.longitude),
+  };
+}
+
+export async function updateBranchInDb(branch: Branch): Promise<Branch> {
+  assertSupabaseReady();
+
+  const { data, error } = await supabase
+    .from('branches')
+    .update({
+      name: branch.name.trim(),
+      address: branch.address.trim(),
+      phone: branch.phone.trim(),
+      latitude: branch.latitude,
+      longitude: branch.longitude,
+    })
+    .eq('id', branch.id)
+    .select('id, name, address, phone, latitude, longitude')
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Gagal memperbarui cabang: ${error?.message ?? 'Data tidak dikembalikan.'}`);
+  }
+
+  const row = data as BranchRow;
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address ?? '',
+    phone: row.phone ?? '',
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+  };
+}
+
+export async function deleteBranchInDb(branchId: number): Promise<void> {
+  assertSupabaseReady();
+
+  const { error } = await supabase.from('branches').delete().eq('id', branchId);
+  if (error) {
+    throw new Error(`Gagal menghapus cabang: ${error.message}`);
+  }
+}
+
+// ============================================================================
+// Kategori & Produk (dengan stok per cabang)
+// ============================================================================
 export async function fetchCategories(): Promise<CategoryItem[]> {
   assertSupabaseReady();
 
@@ -124,27 +325,56 @@ export async function fetchCategories(): Promise<CategoryItem[]> {
   }));
 }
 
-export async function fetchProducts(): Promise<Product[]> {
+export async function fetchProducts(branchId?: number | null): Promise<Product[]> {
   assertSupabaseReady();
 
   const { data, error } = await supabase
     .from('products')
-    .select('id, category_id, name, price, stock, description, icon_name, image_url, categories(id, name)')
+    .select(
+      'id, category_id, name, price, stock, description, icon_name, image_url, barcode, categories(id, name)'
+    )
     .order('id', { ascending: false });
 
   if (error) {
     throw new Error(`Gagal memuat produk dari Supabase: ${error.message}`);
   }
 
-  return ((data ?? []) as ProductRow[]).map((row) => mapProductRow(row));
+  const rows = (data ?? []) as ProductRow[];
+  const stockMap = new Map<number, number>();
+
+  if (typeof branchId === 'number') {
+    const { data: branchStockData, error: bsError } = await supabase
+      .from('branch_stocks')
+      .select('branch_id, product_id, stock')
+      .eq('branch_id', branchId);
+
+    if (!bsError && branchStockData) {
+      for (const s of branchStockData as BranchStockRow[]) {
+        stockMap.set(s.product_id, s.stock);
+      }
+    }
+  }
+
+  return rows.map((row) =>
+    mapProductRow(
+      row,
+      undefined,
+      typeof branchId === 'number' ? stockMap.get(row.id) ?? 0 : undefined
+    )
+  );
 }
 
-export async function createProductInDb(input: ProductInput): Promise<Product> {
+export async function createProductInDb(
+  input: ProductInput,
+  branchId?: number | null
+): Promise<Product> {
   assertSupabaseReady();
 
   const imageUrl = input.imageUri
     ? await uploadProductImage(input.imageUri)
     : null;
+
+  const safeStock = Math.max(0, Math.round(input.stock));
 
   const { data, error } = await supabase
     .from('products')
@@ -152,27 +382,54 @@ export async function createProductInDb(input: ProductInput): Promise<Product> {
       category_id: input.categoryId,
       name: input.name.trim(),
       price: Math.round(input.price),
-      stock: Math.max(0, Math.round(input.stock)),
+      stock: safeStock,
       description: input.description.trim(),
       icon_name: input.iconName || 'restaurant',
       image_url: imageUrl,
+      barcode: normalizeBarcode(input.barcode),
     })
-    .select('id, category_id, name, price, stock, description, icon_name, image_url, categories(id, name)')
+    .select(
+      'id, category_id, name, price, stock, description, icon_name, image_url, barcode, categories(id, name)'
+    )
     .single();
 
   if (error || !data) {
-    throw new Error(`Gagal menambah produk: ${error?.message ?? 'Data tidak dikembalikan.'}`);
+    if (imageUrl && !isRemoteUrl(input.imageUri ?? '')) {
+      await deleteProductImageByUrl(imageUrl);
+    }
+    throw new Error(
+      `Gagal menambah produk: ${error?.message ?? 'Data tidak dikembalikan.'}`
+    );
   }
 
-  return mapProductRow(data as ProductRow, input.category);
+  const created = data as ProductRow;
+
+  if (typeof branchId === 'number') {
+    await supabase.from('branch_stocks').upsert(
+      {
+        branch_id: branchId,
+        product_id: created.id,
+        stock: safeStock,
+      },
+      { onConflict: 'branch_id,product_id' }
+    );
+  }
+
+  return mapProductRow(created, input.category, safeStock);
 }
 
-export async function updateProductInDb(product: Product): Promise<Product> {
+export async function updateProductInDb(
+  product: Product,
+  previousImageUrl?: string,
+  branchId?: number | null
+): Promise<Product> {
   assertSupabaseReady();
 
   const imageUrl = product.imageUri
     ? await uploadProductImage(product.imageUri)
     : null;
+
+  const safeStock = Math.max(0, Math.round(product.stock));
 
   const { data, error } = await supabase
     .from('products')
@@ -180,23 +437,42 @@ export async function updateProductInDb(product: Product): Promise<Product> {
       category_id: product.categoryId,
       name: product.name.trim(),
       price: Math.round(product.price),
-      stock: Math.max(0, Math.round(product.stock)),
+      ...(typeof branchId === 'number' ? {} : { stock: safeStock }),
       description: product.description.trim(),
       icon_name: product.iconName || 'restaurant',
       image_url: imageUrl,
+      barcode: normalizeBarcode(product.barcode),
     })
     .eq('id', product.id)
-    .select('id, category_id, name, price, stock, description, icon_name, image_url, categories(id, name)')
+    .select(
+      'id, category_id, name, price, stock, description, icon_name, image_url, barcode, categories(id, name)'
+    )
     .single();
 
   if (error || !data) {
-    throw new Error(`Gagal memperbarui produk: ${error?.message ?? 'Data tidak dikembalikan.'}`);
+    if (imageUrl && imageUrl !== previousImageUrl && !isRemoteUrl(product.imageUri ?? '')) {
+      await deleteProductImageByUrl(imageUrl);
+    }
+    throw new Error(
+      `Gagal memperbarui produk: ${error?.message ?? 'Data tidak dikembalikan.'}`
+    );
   }
 
-  return mapProductRow(data as ProductRow, product.category);
+  if (typeof branchId === 'number') {
+    await updateProductStockInDb(product.id, safeStock, branchId);
+  }
+
+  if (previousImageUrl && previousImageUrl !== imageUrl) {
+    await deleteProductImageByUrl(previousImageUrl);
+  }
+
+  return mapProductRow(data as ProductRow, product.category, safeStock);
 }
 
-export async function deleteProductInDb(productId: number): Promise<void> {
+export async function deleteProductInDb(
+  productId: number,
+  imageUrl?: string
+): Promise<void> {
   assertSupabaseReady();
 
   const { error } = await supabase
@@ -207,15 +483,35 @@ export async function deleteProductInDb(productId: number): Promise<void> {
   if (error) {
     throw new Error(`Gagal menghapus produk: ${error.message}`);
   }
+
+  if (imageUrl) {
+    await deleteProductImageByUrl(imageUrl);
+  }
 }
 
 export async function updateProductStockInDb(
   productId: number,
-  newStock: number
+  newStock: number,
+  branchId?: number | null
 ): Promise<void> {
   assertSupabaseReady();
 
   const safeStock = Math.max(0, Math.round(newStock));
+  if (typeof branchId === 'number') {
+    const { error } = await supabase.from('branch_stocks').upsert(
+      {
+        branch_id: branchId,
+        product_id: productId,
+        stock: safeStock,
+      },
+      { onConflict: 'branch_id,product_id' }
+    );
+    if (error) {
+      throw new Error(`Gagal memperbarui stok cabang: ${error.message}`);
+    }
+    return;
+  }
+
   const { error } = await supabase
     .from('products')
     .update({ stock: safeStock })
@@ -224,6 +520,62 @@ export async function updateProductStockInDb(
   if (error) {
     throw new Error(`Gagal memperbarui stok: ${error.message}`);
   }
+}
+
+// ============================================================================
+// Transaksi
+// ============================================================================
+export async function fetchTransactions(
+  branchId?: number | null
+): Promise<Transaction[]> {
+  assertSupabaseReady();
+
+  let query = supabase
+    .from('transactions')
+    .select(
+      'id, invoice_number, payment_method, subtotal, tax, total, cash_paid, change, cashier_name, branch_id, created_at, branches(id, name), transaction_items(id, product_id, product_name, unit_price, quantity, subtotal)'
+    )
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (typeof branchId === 'number') {
+    query = query.eq('branch_id', branchId);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    throw new Error(`Gagal memuat riwayat transaksi: ${error.message}`);
+  }
+
+  return ((data ?? []) as TransactionRow[]).map((row) => {
+    const joinedBranch = Array.isArray(row.branches)
+      ? row.branches[0]
+      : row.branches;
+
+    return {
+      id: row.id,
+      invoiceNumber: row.invoice_number,
+      date: formatTransactionDate(new Date(row.created_at)),
+      createdAt: row.created_at,
+      subtotal: row.subtotal,
+      tax: row.tax,
+      total: row.total,
+      paymentMethod: row.payment_method,
+      cashPaid: row.cash_paid,
+      change: row.change,
+      cashierName: row.cashier_name,
+      branchId: row.branch_id,
+      branchName: joinedBranch?.name,
+      items: (row.transaction_items ?? []).map((item) => ({
+        id: item.product_id ?? item.id,
+        name: item.product_name,
+        price: item.unit_price,
+        quantity: item.quantity,
+        subtotal: item.subtotal,
+      })),
+    };
+  });
 }
 
 export interface SaveTransactionPayload {
@@ -238,7 +590,8 @@ export interface SaveTransactionPayload {
   change: number;
   cashierName: string;
   userId?: string | null;
-  stockUpdates: { productId: number; newStock: number }[];
+  branchId?: number | null;
+  branchName?: string;
 }
 
 export async function saveTransactionAndDeductStock(
@@ -246,51 +599,41 @@ export async function saveTransactionAndDeductStock(
 ): Promise<Transaction> {
   assertSupabaseReady();
 
-  const { data: txData, error: txError } = await supabase
-    .from('transactions')
-    .insert({
-      invoice_number: payload.invoiceNumber,
-      payment_method: payload.paymentMethod,
-      subtotal: payload.subtotal,
-      tax: payload.tax,
-      total: payload.total,
-      cash_paid: payload.cashPaid,
-      change: payload.change,
-      cashier_name: payload.cashierName,
-      user_id: payload.userId ?? null,
-    })
-    .select('id, invoice_number')
-    .single();
+  const { data, error } = await supabase.rpc(
+    'create_transaction_and_deduct_stock',
+    {
+      p_invoice_number: payload.invoiceNumber,
+      p_payment_method: payload.paymentMethod,
+      p_subtotal: payload.subtotal,
+      p_tax: payload.tax,
+      p_total: payload.total,
+      p_cash_paid: payload.cashPaid,
+      p_change: payload.change,
+      p_cashier_name: payload.cashierName,
+      p_user_id: payload.userId ?? null,
+      p_branch_id: payload.branchId ?? null,
+      p_items: payload.items,
+    }
+  );
 
-  if (txError || !txData) {
-    throw new Error(`Gagal menyimpan transaksi: ${txError?.message ?? 'Data tidak dikembalikan.'}`);
+  if (error || !data) {
+    throw new Error(
+      `Gagal menyimpan transaksi: ${error?.message ?? 'Data tidak dikembalikan.'}`
+    );
   }
 
-  const itemRows = payload.items.map((item) => ({
-    transaction_id: txData.id,
-    product_id: item.id,
-    product_name: item.name,
-    unit_price: item.price,
-    quantity: item.quantity,
-    subtotal: item.subtotal,
-  }));
-
-  const { error: itemsError } = await supabase
-    .from('transaction_items')
-    .insert(itemRows);
-
-  if (itemsError) {
-    throw new Error(`Gagal menyimpan detail item transaksi: ${itemsError.message}`);
-  }
-
-  for (const update of payload.stockUpdates) {
-    await updateProductStockInDb(update.productId, update.newStock);
-  }
+  const rpcResult = data as {
+    id: string;
+    invoice_number: string;
+    branch_id?: number | null;
+    low_stock_items?: LowStockAlertItem[];
+  };
 
   return {
-    id: txData.id as string,
-    invoiceNumber: txData.invoice_number as string,
+    id: rpcResult.id,
+    invoiceNumber: rpcResult.invoice_number,
     date: payload.formattedDate,
+    createdAt: new Date().toISOString(),
     items: payload.items,
     subtotal: payload.subtotal,
     tax: payload.tax,
@@ -299,5 +642,96 @@ export async function saveTransactionAndDeductStock(
     cashPaid: payload.cashPaid,
     change: payload.change,
     cashierName: payload.cashierName,
+    branchId: rpcResult.branch_id ?? payload.branchId ?? null,
+    branchName: payload.branchName,
+    lowStockItems: rpcResult.low_stock_items ?? [],
   };
+}
+
+// ============================================================================
+// Push Tokens (Operasional)
+// ============================================================================
+export async function upsertPushTokenInDb(payload: {
+  userId: string;
+  expoPushToken: string;
+  role: UserRole;
+  branchId: number | null;
+  platform: string;
+}): Promise<void> {
+  if (!isSupabaseConfigured) {
+    return;
+  }
+
+  const { error } = await supabase.from('push_tokens').upsert(
+    {
+      user_id: payload.userId,
+      expo_push_token: payload.expoPushToken,
+      role: payload.role,
+      branch_id: payload.branchId,
+      platform: payload.platform,
+    },
+    { onConflict: 'expo_push_token' }
+  );
+
+  if (error) {
+    console.warn('Gagal menyimpan push token:', error.message);
+  }
+}
+
+// ============================================================================
+// Admin Kelola User (via Supabase Edge Function `admin-users`)
+// ============================================================================
+async function invokeAdminUsers<T>(body: Record<string, unknown>): Promise<T> {
+  assertSupabaseReady();
+
+  const { data, error } = await supabase.functions.invoke('admin-users', {
+    body,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menghubungi Edge Function admin-users.');
+  }
+  if (data && typeof data === 'object' && 'error' in data && data.error) {
+    throw new Error(String(data.error));
+  }
+  return data as T;
+}
+
+export async function listManagedUsers(): Promise<ManagedUser[]> {
+  const res = await invokeAdminUsers<{ users: ManagedUser[] }>({ action: 'list' });
+  return res.users ?? [];
+}
+
+export async function createManagedUser(input: {
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  branchId: number | null;
+}): Promise<void> {
+  await invokeAdminUsers({
+    action: 'create',
+    ...input,
+  });
+}
+
+export async function updateManagedUser(input: {
+  id: string;
+  name: string;
+  email: string;
+  password?: string;
+  role: UserRole;
+  branchId: number | null;
+}): Promise<void> {
+  await invokeAdminUsers({
+    action: 'update',
+    ...input,
+  });
+}
+
+export async function deleteManagedUser(id: string): Promise<void> {
+  await invokeAdminUsers({
+    action: 'delete',
+    id,
+  });
 }

@@ -2,5 +2,11 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true
-  }
+  },
+  "exclude": [
+    "node_modules",
+    "CATATAN_AUTH_SUPABASE.js",
+    "scripts",
+    "supabase/functions"
+  ]
 }

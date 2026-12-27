@@ -2,6 +2,40 @@ export type ProductCategory = string;
 
 export type PaymentMethod = 'TUNAI' | 'QRIS' | 'DEBIT';
 
+export type UserRole = 'admin' | 'kasir';
+
+export interface Branch {
+  readonly id: number;
+  name: string;
+  address: string;
+  phone: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface BranchInput {
+  name: string;
+  address: string;
+  phone: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface ManagedUser {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  branchId: number | null;
+  createdAt?: string;
+}
+
+export interface LowStockAlertItem {
+  productId: number;
+  name: string;
+  stock: number;
+}
+
 export interface Product {
   readonly id: number;
   categoryId: number;
@@ -12,6 +46,7 @@ export interface Product {
   description: string;
   iconName: string;
   imageUri?: string;
+  barcode?: string;
 }
 
 export interface ProductInput {
@@ -23,6 +58,7 @@ export interface ProductInput {
   description: string;
   iconName: string;
   imageUri?: string;
+  barcode?: string;
 }
 
 export interface CartItem {
@@ -42,6 +78,7 @@ export interface Transaction {
   id: string;
   invoiceNumber: string;
   date: string;
+  createdAt?: string;
   items: TransactionItem[];
   subtotal: number;
   tax: number;
@@ -50,6 +87,9 @@ export interface Transaction {
   cashPaid: number;
   change: number;
   cashierName: string;
+  branchId?: number | null;
+  branchName?: string;
+  lowStockItems?: LowStockAlertItem[];
 }
 
 export interface CategoryItem {

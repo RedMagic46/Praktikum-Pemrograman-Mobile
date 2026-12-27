@@ -11,6 +11,10 @@ import { usePathname, useRootNavigationState, useSegments } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { useAuth } from './AuthContext';
 import {
+  ensureDailyClosingReminder,
+  syncPushTokenInBackground,
+} from '../services/notificationService';
+import {
   NotificationLifecycleState,
   ResolvedNotificationTarget,
   extractNotificationResponseKey,
@@ -66,14 +70,34 @@ export function NotificationReceiverProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const { session, user, cashierEmail, isLoading } = useAuth();
+  const { session, user, role, branchId, isLoading } = useAuth();
   const segments = useSegments();
   const pathname = usePathname();
   const rootNavigationState = useRootNavigationState();
 
-  const isAuthenticated = Boolean(session || user || cashierEmail);
+  const isAuthenticated = Boolean(session || user);
   const inAuthGroup = segments[0] === '(auth)';
   const isNavigationReady = Boolean(rootNavigationState?.key);
+  const syncedUserKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (isLoading || !isAuthenticated || !user) {
+      return;
+    }
+
+    const key = `${user.id}:${role}:${branchId ?? 'none'}`;
+    if (syncedUserKeyRef.current === key) {
+      return;
+    }
+    syncedUserKeyRef.current = key;
+
+    void syncPushTokenInBackground({
+      userId: user.id,
+      role,
+      branchId,
+    });
+    void ensureDailyClosingReminder();
+  }, [isLoading, isAuthenticated, user, role, branchId]);
 
   const [activeBanner, setActiveBanner] =
     useState<ReceivedNotificationRecord | null>(null);

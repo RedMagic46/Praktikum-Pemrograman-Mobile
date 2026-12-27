@@ -8,7 +8,6 @@ import {
   Platform,
   ScrollView,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,7 +16,7 @@ import { authStyles } from '../../styles/authStyles';
 import { COLORS } from '../../styles/posStyles';
 
 export default function LoginScreen() {
-  const { signIn, isSubmitting, isConfigured, demoLogin } = useAuth();
+  const { signIn, isSubmitting, isConfigured } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,14 +36,6 @@ export default function LoginScreen() {
       setErrorMessage(error);
     }
     // Jika sukses, AuthContext akan update session dan _layout akan auto redirect ke '/'
-  };
-
-  const handleDemoAccess = () => {
-    demoLogin('Kasir Demo (Offline)');
-    Alert.alert(
-      'Mode Demo Diaktifkan',
-      'Anda masuk dengan akun Demo Kasir. Kredensial Supabase dapat dikonfigurasi kapan saja di file .env.'
-    );
   };
 
   return (
@@ -73,15 +64,8 @@ export default function LoginScreen() {
                 ℹ️ Setup Supabase (.env)
               </Text>
               <Text style={authStyles.configNoticeText}>
-                File .env masih menggunakan placeholder. Anda bisa mengisinya dengan Project URL & Anon Key Supabase asli, atau gunakan mode demo untuk mencoba tampilan kasir sekarang.
+                File .env belum dikonfigurasi dengan Project URL & Anon Key Supabase yang valid. Lengkapi terlebih dahulu agar login dan data kasir dapat berjalan.
               </Text>
-              <TouchableOpacity
-                style={authStyles.demoButton}
-                onPress={handleDemoAccess}
-                activeOpacity={0.8}
-              >
-                <Text style={authStyles.demoButtonText}>Coba Mode Demo Kasir</Text>
-              </TouchableOpacity>
             </View>
           )}
 

@@ -8,9 +8,9 @@ import {
   TouchableOpacity,
   FlatList,
   ScrollView,
-  SafeAreaView,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useCashier } from '../context/CashierContext';
@@ -32,6 +32,10 @@ const ALL_CATEGORY_CHIP: CategoryItem = {
 
 export default function CashierCatalogScreen() {
   const {
+    branches,
+    activeBranch,
+    activeBranchId,
+    setActiveBranchId,
     categories,
     products,
     cart,
@@ -40,7 +44,7 @@ export default function CashierCatalogScreen() {
     refreshCatalog,
     addToCart,
   } = useCashier();
-  const { cashierName, cashierEmail, signOut, isSubmitting } = useAuth();
+  const { cashierName, cashierEmail, role, isAdmin, signOut, isSubmitting } = useAuth();
   const [profileModalVisible, setProfileModalVisible] = useState(false);
   const [isConfirmingSignOut, setIsConfirmingSignOut] = useState(false);
 
@@ -52,10 +56,10 @@ export default function CashierCatalogScreen() {
   );
 
   useEffect(() => {
-    if (params.category && params.category !== selectedCategory) {
+    if (params.category) {
       setSelectedCategory(params.category);
     }
-  }, [params.category, selectedCategory]);
+  }, [params.category]);
 
   const categoryChips = useMemo<CategoryItem[]>(
     () => [ALL_CATEGORY_CHIP, ...categories],
@@ -76,6 +80,11 @@ export default function CashierCatalogScreen() {
 
   function renderProductItem({ item }: { item: Product }) {
     const isLowStock = item.stock <= 12;
+    const isOutOfStock = item.stock <= 0;
+    const cartEntry = cart.find((c) => c.product.id === item.id);
+    const inCartQty = cartEntry?.quantity ?? 0;
+    const isAtMaxStock = !isOutOfStock && inCartQty >= item.stock;
+    const isAddDisabled = isOutOfStock || isAtMaxStock;
 
     return (
       <View style={posStyles.productCard}>
@@ -124,7 +133,13 @@ export default function CashierCatalogScreen() {
                   { color: isLowStock ? '#DC2626' : '#059669' },
                 ]}
               >
-                {isLowStock ? `Sisa: ${item.stock}` : `Stok: ${item.stock}`}
+                {isOutOfStock
+                  ? 'Habis'
+                  : isAtMaxStock
+                    ? `Maks (${item.stock})`
+                    : isLowStock
+                      ? `Sisa: ${item.stock}`
+                      : `Stok: ${item.stock}`}
               </Text>
             </View>
           </View>
@@ -132,20 +147,34 @@ export default function CashierCatalogScreen() {
 
         {/* Tombol Tambah ke Keranjang */}
         <TouchableOpacity
-          style={posStyles.addButton}
+          style={[
+            posStyles.addButton,
+            isAddDisabled && { backgroundColor: COLORS.textMuted, opacity: 0.55 },
+          ]}
           activeOpacity={0.7}
+          disabled={isAddDisabled}
           onPress={() => addToCart(item)}
           accessibilityRole="button"
-          accessibilityLabel={`Tambah ${item.name} ke keranjang`}
+          accessibilityLabel={
+            isOutOfStock
+              ? `${item.name} sedang habis`
+              : isAtMaxStock
+                ? `Jumlah ${item.name} sudah mencapai batas stok`
+                : `Tambah ${item.name} ke keranjang`
+          }
         >
-          <Ionicons name="add" size={24} color={COLORS.textLight} />
+          <Ionicons
+            name={isAddDisabled ? 'ban-outline' : 'add'}
+            size={isAddDisabled ? 20 : 24}
+            color={COLORS.textLight}
+          />
         </TouchableOpacity>
       </View>
     );
   }
 
   return (
-    <SafeAreaView style={posStyles.container}>
+    <SafeAreaView style={posStyles.container} edges={['top', 'left', 'right']}>
       {/* Header Aplikasi KasirKu */}
       <View style={posStyles.header}>
         <View style={posStyles.headerTop}>
@@ -155,33 +184,36 @@ export default function CashierCatalogScreen() {
             </View>
             <View>
               <Text style={posStyles.brandTitle}>KasirKu</Text>
-              <Text style={posStyles.brandSubtitle}>Point of Sales Retail & Cafe</Text>
+              <Text style={posStyles.brandSubtitle}>
+                {activeBranch ? activeBranch.name : 'Point of Sales Multi-Cabang'}
+              </Text>
             </View>
           </View>
 
-          {/* Aksi Header: Tombol Inventory & Status Kasir */}
+          {/* Aksi Header: Tombol Inventory (khusus Admin) & Profil */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TouchableOpacity
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                backgroundColor: COLORS.surfaceSubtle,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: COLORS.border,
-                gap: 5,
-              }}
-              // Penerapan router.push(): Menavigasi ke layar '/inventory' dengan menambahkan rute baru ke stack
-              onPress={() => router.push('/inventory')}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="cube-outline" size={16} color={COLORS.primary} />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.textPrimary }}>
-                Inventory
-              </Text>
-            </TouchableOpacity>
+            {isAdmin && (
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: COLORS.surfaceSubtle,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: COLORS.border,
+                  gap: 5,
+                }}
+                onPress={() => router.push('/inventory')}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="cube-outline" size={16} color={COLORS.primary} />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.textPrimary }}>
+                  Inventory
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity style={posStyles.badgeOnline} onPress={() => setProfileModalVisible(true)} activeOpacity={0.8}>
               <View style={posStyles.badgeDot} />
@@ -265,7 +297,7 @@ export default function CashierCatalogScreen() {
 
             <Ionicons name="location-outline" size={17} color={COLORS.secondary} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
-              Lokasi GPS
+              Cabang & Peta
             </Text>
           </TouchableOpacity>
         </View>
@@ -279,48 +311,88 @@ export default function CashierCatalogScreen() {
               justifyContent: 'center',
               backgroundColor: COLORS.surfaceSubtle,
               paddingVertical: 8,
-              paddingHorizontal: 12,
+              paddingHorizontal: 10,
               borderRadius: 12,
               borderWidth: 1,
               borderColor: COLORS.border,
-              gap: 6,
+              gap: 5,
             }}
-            onPress={() => router.push('/notifications')}
+            onPress={() => router.push('/transactions')}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel="Buka Notifikasi dan Token Push"
+            accessibilityLabel="Buka Riwayat Transaksi"
           >
-            <Ionicons name="notifications-outline" size={16} color={COLORS.primaryDark} />
+            <Ionicons name="receipt-outline" size={16} color={COLORS.primaryDark} />
             <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primaryDark }}>
-              Notifikasi
+              Riwayat Transaksi
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: COLORS.surfaceSubtle,
-              paddingVertical: 8,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: COLORS.border,
-              gap: 6,
-            }}
-            onPress={() => router.push('/push-test')}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Pengujian Push Jarak Jauh"
-          >
-            <Ionicons name="paper-plane-outline" size={16} color={COLORS.secondary} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
-              Uji Push
-            </Text>
-          </TouchableOpacity>
+          {isAdmin && (
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: COLORS.surfaceSubtle,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: COLORS.border,
+                gap: 5,
+              }}
+              onPress={() => router.push('/users')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Kelola User"
+            >
+              <Ionicons name="people-outline" size={16} color={COLORS.secondary} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
+                Kelola User
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
+
+        {isAdmin && branches.length > 1 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ marginTop: 8 }}
+          >
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {branches.map((branch) => {
+                const isSelected = branch.id === activeBranchId;
+                return (
+                  <TouchableOpacity
+                    key={branch.id}
+                    onPress={() => setActiveBranchId(branch.id)}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: isSelected ? COLORS.primary : COLORS.border,
+                      backgroundColor: isSelected ? COLORS.primaryMuted : COLORS.surface,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontWeight: '700',
+                        color: isSelected ? COLORS.primaryDark : COLORS.textSecondary,
+                      }}
+                    >
+                      {branch.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+        )}
       </View>
 
       {/* Filter Kategori Menu Menggunakan .map() Loop */}
@@ -523,6 +595,18 @@ export default function CashierCatalogScreen() {
                 borderColor: COLORS.border,
               }}
             >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                <Text style={{ fontSize: 12, color: COLORS.textMuted }}>Role</Text>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: isAdmin ? COLORS.secondary : COLORS.primaryDark }}>
+                  {role === 'admin' ? 'Admin' : 'Kasir'}
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                <Text style={{ fontSize: 12, color: COLORS.textMuted }}>Cabang</Text>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: COLORS.textPrimary }}>
+                  {activeBranch ? activeBranch.name : '-'}
+                </Text>
+              </View>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
                 <Text style={{ fontSize: 12, color: COLORS.textMuted }}>Status Sesi</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>

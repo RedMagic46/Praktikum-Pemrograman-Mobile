@@ -11,7 +11,7 @@ import { NotificationBanner } from '../components/NotificationBanner';
 import { COLORS } from '../styles/posStyles';
 
 function RootNavigationLayout() {
-  const { session, user, cashierEmail, isLoading } = useAuth();
+  const { session, user, isLoading } = useAuth();
   const segments = useSegments();
 
   // Guard routing otomatis
@@ -19,7 +19,7 @@ function RootNavigationLayout() {
     if (isLoading) return;
 
     const inAuthGroup = segments[0] === '(auth)';
-    const isAuthenticated = Boolean(session || user || cashierEmail);
+    const isAuthenticated = Boolean(session || user);
 
     if (!isAuthenticated && !inAuthGroup) {
       // Belum terautentikasi -> paksa ke halaman login
@@ -28,7 +28,7 @@ function RootNavigationLayout() {
       // Sudah login -> arahkan ke halaman utama katalog
       router.replace('/');
     }
-  }, [session, user, cashierEmail, segments, isLoading]);
+  }, [session, user, segments, isLoading]);
 
   const handleBackNavigation = () => {
     if (router.canGoBack()) {
@@ -134,7 +134,7 @@ function RootNavigationLayout() {
         <Stack.Screen
           name="location"
           options={{
-            title: 'Lokasi Perangkat',
+            title: 'Peta & Cabang',
             headerBackTitle: 'Katalog',
             headerLeft: () => (
               <TouchableOpacity
@@ -166,9 +166,9 @@ function RootNavigationLayout() {
         />
 
         <Stack.Screen
-          name="notifications"
+          name="users"
           options={{
-            title: 'Notifikasi & Token Push',
+            title: 'Kelola User',
             headerBackTitle: 'Katalog',
             headerLeft: () => (
               <TouchableOpacity
@@ -183,9 +183,9 @@ function RootNavigationLayout() {
         />
 
         <Stack.Screen
-          name="push-test"
+          name="transactions"
           options={{
-            title: 'Uji Push Jarak Jauh',
+            title: 'Riwayat Transaksi',
             headerBackTitle: 'Katalog',
             headerLeft: () => (
               <TouchableOpacity

@@ -9,7 +9,8 @@ export const ALLOWED_NOTIFICATION_ROUTES = [
   '/location',
   '/scanner',
   '/receipt',
-  '/notifications',
+  '/transactions',
+  '/users',
 ] as const;
 
 export type AllowedNotificationRoute =
@@ -56,8 +57,10 @@ const ROUTE_ALIASES: Record<string, AllowedNotificationRoute> = {
   '/scan': '/scanner',
   '/receipt': '/receipt',
   '/struk': '/receipt',
-  '/notifications': '/notifications',
-  '/notifikasi': '/notifications',
+  '/transactions': '/transactions',
+  '/riwayat': '/transactions',
+  '/users': '/users',
+  '/pengguna': '/users',
 };
 
 const VALID_CATEGORIES: Record<string, ProductCategory> = {
@@ -258,7 +261,9 @@ export function getRouteDisplayLabel(pathname: AllowedNotificationRoute): string
       return 'Scan Barcode';
     case '/receipt':
       return 'Struk Transaksi';
-    case '/notifications':
-      return 'Notifikasi & Token Push';
+    case '/transactions':
+      return 'Riwayat Transaksi';
+    case '/users':
+      return 'Kelola User';
   }
 }

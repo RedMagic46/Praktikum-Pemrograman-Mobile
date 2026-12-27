@@ -9,22 +9,38 @@ import {
   Modal,
   Alert,
   ScrollView,
-  SafeAreaView,
   KeyboardAvoidingView,
   Platform,
   Image,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
+import { File, Paths } from 'expo-file-system';
+import { WebView } from 'react-native-webview';
+import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
 import { Product } from '../types/cashier';
 import { formatCurrency, filterProducts } from '../utils/cashierUtils';
+import {
+  buildBarcodeLabelsPrintHtml,
+  buildBarcodePreviewHtml,
+  generateBarcodeValue,
+} from '../utils/barcodeUtils';
 import { inventoryStyles } from '../styles/inventoryStyles';
 import { COLORS } from '../styles/posStyles';
 
 export default function InventoryScreen() {
+  const { isAdmin } = useAuth();
   const {
+    branches,
+    activeBranchId,
+    activeBranch,
+    setActiveBranchId,
     categories,
     products,
     isLoadingData,
@@ -37,6 +53,7 @@ export default function InventoryScreen() {
     adjustStock,
   } = useCashier();
 
+  const params = useLocalSearchParams<{ barcode?: string }>();
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [modalVisible, setModalVisible] = useState<boolean>(false);
@@ -47,11 +64,16 @@ export default function InventoryScreen() {
   const [formStock, setFormStock] = useState<string>('');
   const [formCategoryId, setFormCategoryId] = useState<number>(0);
   const [formDescription, setFormDescription] = useState<string>('');
+  const [formBarcode, setFormBarcode] = useState<string>('');
   const [formImageUri, setFormImageUri] = useState<string | undefined>(undefined);
+
+  const [barcodePreviewProduct, setBarcodePreviewProduct] = useState<Product | null>(null);
+  const [isPrintingBarcode, setIsPrintingBarcode] = useState<boolean>(false);
 
   const totalMenuCount: number = products.length;
   const totalPhysicalStock: number = products.reduce((sum, p) => sum + p.stock, 0);
   const lowStockCount: number = products.filter((p) => p.stock < 15).length;
+  const productsWithBarcode = products.filter((p) => Boolean(p.barcode?.trim()));
 
   const [filteredProducts, setFilteredProducts] = useState<Product[]>(products);
 
@@ -60,22 +82,76 @@ export default function InventoryScreen() {
   }, [products, searchQuery]);
 
   useEffect(() => {
-    if (editingProduct) {
-      setFormName(editingProduct.name);
-      setFormPrice(editingProduct.price.toString());
-      setFormStock(editingProduct.stock.toString());
-      setFormCategoryId(editingProduct.categoryId);
-      setFormDescription(editingProduct.description);
-      setFormImageUri(editingProduct.imageUri);
-    } else {
+    if (isAdmin && typeof params.barcode === 'string' && params.barcode.trim().length > 0) {
+      setEditingProduct(null);
       setFormName('');
       setFormPrice('');
       setFormStock('');
       setFormCategoryId(categories[0]?.id ?? 0);
       setFormDescription('');
+      setFormBarcode(params.barcode.trim());
       setFormImageUri(undefined);
+      setModalVisible(true);
     }
-  }, [editingProduct, categories]);
+  }, [isAdmin, params.barcode, categories]);
+
+  if (!isAdmin) {
+    return (
+      <SafeAreaView
+        edges={['left', 'right', 'bottom']}
+        style={[
+          inventoryStyles.container,
+          { justifyContent: 'center', alignItems: 'center', padding: 24 },
+        ]}
+      >
+        <View
+          style={{
+            width: 72,
+            height: 72,
+            borderRadius: 36,
+            backgroundColor: COLORS.dangerLight,
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginBottom: 16,
+          }}
+        >
+          <Ionicons name="lock-closed" size={34} color={COLORS.danger} />
+        </View>
+        <Text style={{ fontSize: 18, fontWeight: '800', color: COLORS.textPrimary }}>
+          Akses Khusus Admin
+        </Text>
+        <Text
+          style={{
+            fontSize: 13,
+            color: COLORS.textSecondary,
+            textAlign: 'center',
+            marginTop: 6,
+            marginBottom: 20,
+          }}
+        >
+          Halaman Inventory hanya dapat diakses oleh akun dengan role Admin. Hubungi Admin jika perlu memperbarui stok atau menu.
+        </Text>
+        <TouchableOpacity
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: COLORS.primary,
+            paddingHorizontal: 20,
+            paddingVertical: 12,
+            borderRadius: 12,
+          }}
+          onPress={() => router.replace('/')}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="arrow-back" size={18} color={COLORS.textLight} />
+          <Text style={{ color: COLORS.textLight, fontWeight: '700', fontSize: 14 }}>
+            Kembali ke Katalog
+          </Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
 
   function handleOpenAddModal(): void {
     setEditingProduct(null);
@@ -84,12 +160,19 @@ export default function InventoryScreen() {
     setFormStock('');
     setFormCategoryId(categories[0]?.id ?? 0);
     setFormDescription('');
+    setFormBarcode('');
     setFormImageUri(undefined);
     setModalVisible(true);
   }
 
   function handleOpenEditModal(product: Product): void {
     setEditingProduct(product);
+    setFormName(product.name);
+    setFormPrice(product.price.toString());
+    setFormStock(product.stock.toString());
+    setFormCategoryId(product.categoryId);
+    setFormDescription(product.description);
+    setFormBarcode(product.barcode ?? '');
     setFormImageUri(product.imageUri);
     setModalVisible(true);
   }
@@ -104,9 +187,9 @@ export default function InventoryScreen() {
         canAskAgain
           ? [{ text: 'OK' }]
           : [
-            { text: 'Batal', style: 'cancel' },
-            { text: 'Buka Pengaturan', onPress: () => Linking.openSettings() },
-          ]
+              { text: 'Batal', style: 'cancel' },
+              { text: 'Buka Pengaturan', onPress: () => Linking.openSettings() },
+            ]
       );
       return;
     }
@@ -136,7 +219,12 @@ export default function InventoryScreen() {
     }
 
     const priceNum = parseFloat(formPrice.replace(/[^0-9]/g, '')) || 0;
-    const stockNum = parseInt(formStock.replace(/[^0-9]/g, ''), 10) || 0;
+    const rawStockDigits = formStock.replace(/[^0-9]/g, '');
+    if (!rawStockDigits) {
+      Alert.alert('Stok Belum Diisi', 'Jumlah stok produk wajib diisi (minimal 0).');
+      return;
+    }
+    const stockNum = parseInt(rawStockDigits, 10);
 
     if (priceNum <= 0) {
       Alert.alert('Harga Tidak Valid', 'Harga produk harus lebih dari Rp 0.');
@@ -153,6 +241,7 @@ export default function InventoryScreen() {
           price: priceNum,
           stock: stockNum,
           description: formDescription.trim(),
+          barcode: formBarcode.trim() || undefined,
           imageUri: formImageUri,
         });
         Alert.alert('Sukses', `Menu "${formName.trim()}" berhasil diperbarui.`);
@@ -164,6 +253,7 @@ export default function InventoryScreen() {
           price: priceNum,
           stock: stockNum,
           description: formDescription.trim(),
+          barcode: formBarcode.trim() || undefined,
           imageUri: formImageUri,
           iconName:
             selectedCategoryObj.name === 'Minuman'
@@ -188,7 +278,7 @@ export default function InventoryScreen() {
   function confirmDeleteProduct(product: Product): void {
     Alert.alert(
       'Hapus Menu',
-      `Yakin ingin menghapus menu "${product.name}" dari Supabase?`,
+      `Yakin ingin menghapus menu "${product.name}" dari seluruh cabang?`,
       [
         { text: 'Batal', style: 'cancel' },
         {
@@ -216,6 +306,77 @@ export default function InventoryScreen() {
     });
   }
 
+  async function handlePrintBarcodeLabels(targetProducts: Product[]): Promise<void> {
+    const printable = targetProducts.filter((p) => Boolean(p.barcode?.trim()));
+    if (printable.length === 0) {
+      Alert.alert(
+        'Belum Ada Barcode',
+        'Tambahkan atau auto-generate barcode pada produk terlebih dahulu.'
+      );
+      return;
+    }
+
+    try {
+      setIsPrintingBarcode(true);
+      const html = buildBarcodeLabelsPrintHtml(printable);
+      await Print.printAsync({ html });
+    } catch (error) {
+      Alert.alert(
+        'Gagal Mencetak Barcode',
+        error instanceof Error ? error.message : 'Terjadi kesalahan saat membuka dialog cetak.'
+      );
+    } finally {
+      setIsPrintingBarcode(false);
+    }
+  }
+
+  async function handleShareBarcodePdf(targetProducts: Product[]): Promise<void> {
+    const printable = targetProducts.filter((p) => Boolean(p.barcode?.trim()));
+    if (printable.length === 0) {
+      return;
+    }
+
+    try {
+      setIsPrintingBarcode(true);
+      const isAvailable = await Sharing.isAvailableAsync();
+      if (!isAvailable) {
+        Alert.alert('Berbagi Tidak Didukung', 'Perangkat tidak mendukung fitur berbagi file.');
+        return;
+      }
+
+      const html = buildBarcodeLabelsPrintHtml(printable);
+      const { uri, base64 } = await Print.printToFileAsync({ html, base64: true });
+
+      let shareUri = uri;
+      if (base64) {
+        const fileName =
+          printable.length === 1
+            ? `Barcode_${printable[0].barcode?.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`
+            : `Label_Barcode_KasirKu_${Date.now()}.pdf`;
+        const pdfFile = new File(Paths.cache, fileName);
+        if (pdfFile.exists) {
+          pdfFile.delete();
+        }
+        pdfFile.create();
+        await pdfFile.write(base64, { encoding: 'base64' });
+        shareUri = pdfFile.uri;
+      }
+
+      await Sharing.shareAsync(shareUri, {
+        mimeType: 'application/pdf',
+        UTI: '.pdf',
+        dialogTitle: 'Bagikan Label Barcode',
+      });
+    } catch (error) {
+      Alert.alert(
+        'Gagal Membagikan PDF',
+        error instanceof Error ? error.message : 'Terjadi kesalahan saat membuat PDF barcode.'
+      );
+    } finally {
+      setIsPrintingBarcode(false);
+    }
+  }
+
   function renderInventoryItem({ item }: { item: Product }) {
     const isCritical = item.stock <= 10;
 
@@ -226,35 +387,28 @@ export default function InventoryScreen() {
             {item.imageUri ? (
               <Image
                 source={{ uri: item.imageUri }}
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 8,
-                }}
+                style={{ width: 44, height: 44, borderRadius: 8 }}
                 resizeMode="cover"
                 accessibilityLabel={item.name}
               />
             ) : (
-              <Ionicons
-                name={item.iconName as any}
-                size={24}
-                color={COLORS.primary}
-              />
+              <Ionicons name={item.iconName as any} size={24} color={COLORS.primary} />
             )}
           </View>
 
           <View style={inventoryStyles.cardMainInfo}>
             <Text style={inventoryStyles.cardCategory}>[{item.category}]</Text>
             <Text style={inventoryStyles.cardTitle}>{item.name}</Text>
-            <Text style={inventoryStyles.cardPrice}>
-              {formatCurrency(item.price)}
-            </Text>
+            <Text style={inventoryStyles.cardPrice}>{formatCurrency(item.price)}</Text>
+            {item.barcode ? (
+              <Text style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 2 }}>
+                Barcode: {item.barcode}
+              </Text>
+            ) : null}
           </View>
         </View>
 
-        {/* Baris Kontrol Stok & Aksi */}
         <View style={inventoryStyles.cardControlsRow}>
-          {/* Kontrol Penyesuaian Stok Cepat */}
           <View style={inventoryStyles.stockControl}>
             <TouchableOpacity
               style={inventoryStyles.stockBtn}
@@ -267,7 +421,6 @@ export default function InventoryScreen() {
             <Text
               style={[
                 inventoryStyles.stockNumber,
-                // Inline Style untuk peringatan stok menipis
                 { color: isCritical ? COLORS.danger : COLORS.textPrimary },
               ]}
             >
@@ -283,8 +436,23 @@ export default function InventoryScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Tombol Edit dan Hapus */}
           <View style={inventoryStyles.actionBtnsRow}>
+            {item.barcode ? (
+              <TouchableOpacity
+                style={[
+                  inventoryStyles.editBtn,
+                  { backgroundColor: COLORS.secondaryLight, borderColor: '#BAE6FD' },
+                ]}
+                onPress={() => setBarcodePreviewProduct(item)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="barcode-outline" size={14} color={COLORS.secondary} />
+                <Text style={[inventoryStyles.editBtnText, { color: COLORS.secondary }]}>
+                  Barcode
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity
               style={inventoryStyles.editBtn}
               onPress={() => handleOpenEditModal(item)}
@@ -308,15 +476,63 @@ export default function InventoryScreen() {
   }
 
   return (
-    <SafeAreaView style={inventoryStyles.container}>
-      {/* Kartu Ringkasan Stok (Statistik Inventory) */}
+    <SafeAreaView style={inventoryStyles.container} edges={['left', 'right', 'bottom']}>
+      {/* Pemilih Cabang Aktif (Admin mengatur stok per cabang) */}
+      {branches.length > 0 && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+          <Text
+            style={{
+              fontSize: 11,
+              fontWeight: '700',
+              color: COLORS.textSecondary,
+              marginBottom: 6,
+            }}
+          >
+            Kelola Stok Cabang: {activeBranch?.name ?? '-'}
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {branches.map((branch) => {
+                const isSelected = branch.id === activeBranchId;
+                return (
+                  <TouchableOpacity
+                    key={branch.id}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: isSelected ? COLORS.primary : COLORS.border,
+                      backgroundColor: isSelected ? COLORS.primaryMuted : COLORS.surface,
+                    }}
+                    onPress={() => setActiveBranchId(branch.id)}
+                    activeOpacity={0.75}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: isSelected ? COLORS.primaryDark : COLORS.textSecondary,
+                      }}
+                    >
+                      {branch.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Kartu Ringkasan Stok */}
       <View style={inventoryStyles.statsContainer}>
         <View style={inventoryStyles.statCard}>
           <Text style={inventoryStyles.statLabel}>Total Menu</Text>
           <Text style={inventoryStyles.statValue}>{totalMenuCount}</Text>
         </View>
         <View style={inventoryStyles.statCard}>
-          <Text style={inventoryStyles.statLabel}>Total Stok</Text>
+          <Text style={inventoryStyles.statLabel}>Stok Cabang</Text>
           <Text style={inventoryStyles.statValue}>{totalPhysicalStock}</Text>
         </View>
         <View
@@ -325,7 +541,12 @@ export default function InventoryScreen() {
             { backgroundColor: lowStockCount > 0 ? '#FEF2F2' : COLORS.surfaceSubtle },
           ]}
         >
-          <Text style={[inventoryStyles.statLabel, { color: lowStockCount > 0 ? COLORS.danger : COLORS.textSecondary }]}>
+          <Text
+            style={[
+              inventoryStyles.statLabel,
+              { color: lowStockCount > 0 ? COLORS.danger : COLORS.textSecondary },
+            ]}
+          >
             Stok &lt; 15
           </Text>
           <Text
@@ -339,7 +560,7 @@ export default function InventoryScreen() {
         </View>
       </View>
 
-      {/* Toolbar Pencarian & Tambah Menu */}
+      {/* Toolbar Pencarian, Print Semua Barcode, & Tambah Menu */}
       <View style={inventoryStyles.toolbar}>
         <View style={inventoryStyles.searchBox}>
           <Ionicons name="search-outline" size={18} color={COLORS.textMuted} />
@@ -359,6 +580,42 @@ export default function InventoryScreen() {
         >
           <Ionicons name="add" size={18} color={COLORS.textLight} />
           <Text style={inventoryStyles.addMenuBtnText}>Menu Baru</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          paddingHorizontal: 16,
+          marginBottom: 8,
+        }}
+      >
+        <Text style={{ fontSize: 12, color: COLORS.textSecondary }}>
+          {productsWithBarcode.length} menu memiliki barcode
+        </Text>
+        <TouchableOpacity
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 5,
+            backgroundColor: COLORS.secondaryLight,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: '#BAE6FD',
+            opacity: isPrintingBarcode || productsWithBarcode.length === 0 ? 0.55 : 1,
+          }}
+          disabled={isPrintingBarcode || productsWithBarcode.length === 0}
+          onPress={() => void handlePrintBarcodeLabels(productsWithBarcode)}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="print-outline" size={14} color={COLORS.secondary} />
+          <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.secondary }}>
+            Cetak Semua Barcode
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -382,7 +639,6 @@ export default function InventoryScreen() {
         </TouchableOpacity>
       )}
 
-      {/* Daftar Produk Inventory Menggunakan FlatList */}
       <FlatList
         data={filteredProducts}
         keyExtractor={(item) => item.id.toString()}
@@ -408,7 +664,7 @@ export default function InventoryScreen() {
         }
       />
 
-      {/* Modal Dialog Form Tambah / Edit Produk */}
+      {/* Modal Form Tambah / Edit Produk */}
       <Modal
         visible={modalVisible}
         animationType="slide"
@@ -481,7 +737,9 @@ export default function InventoryScreen() {
                 </View>
 
                 <View style={[inventoryStyles.formGroup, { flex: 1 }]}>
-                  <Text style={inventoryStyles.formLabel}>Jumlah Stok</Text>
+                  <Text style={inventoryStyles.formLabel}>
+                    Stok ({activeBranch?.name ?? 'Cabang'})
+                  </Text>
                   <TextInput
                     style={inventoryStyles.formInput}
                     placeholder="20"
@@ -490,6 +748,39 @@ export default function InventoryScreen() {
                     onChangeText={setFormStock}
                   />
                 </View>
+              </View>
+
+              <View style={inventoryStyles.formGroup}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 6,
+                  }}
+                >
+                  <Text style={[inventoryStyles.formLabel, { marginBottom: 0 }]}>
+                    Barcode Produk (Opsional)
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setFormBarcode(generateBarcodeValue(editingProduct?.id))}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="sparkles-outline" size={14} color={COLORS.secondary} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.secondary }}>
+                      Auto-Generate
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <TextInput
+                  style={inventoryStyles.formInput}
+                  placeholder="Contoh: 899000112345"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={formBarcode}
+                  onChangeText={setFormBarcode}
+                />
               </View>
 
               <View style={inventoryStyles.formGroup}>
@@ -504,7 +795,6 @@ export default function InventoryScreen() {
                 />
               </View>
 
-              {/* Foto Menu Opsional (Expo Image Picker) */}
               <View style={inventoryStyles.formGroup}>
                 <Text style={inventoryStyles.formLabel}>Foto Menu (Opsional)</Text>
                 {formImageUri ? (
@@ -527,11 +817,7 @@ export default function InventoryScreen() {
                     />
                     <View style={{ flex: 1, gap: 8 }}>
                       <TouchableOpacity
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
                         onPress={handlePickImage}
                         activeOpacity={0.7}
                       >
@@ -541,11 +827,7 @@ export default function InventoryScreen() {
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
                         onPress={() => setFormImageUri(undefined)}
                         activeOpacity={0.7}
                       >
@@ -607,6 +889,147 @@ export default function InventoryScreen() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Modal Pratinjau & Cetak Barcode Code 128 */}
+      <Modal
+        visible={Boolean(barcodePreviewProduct)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setBarcodePreviewProduct(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: COLORS.surface,
+              borderRadius: 20,
+              padding: 20,
+              width: '100%',
+              maxWidth: 380,
+              borderWidth: 1,
+              borderColor: COLORS.border,
+            }}
+          >
+            <View style={inventoryStyles.modalHeader}>
+              <Text style={inventoryStyles.modalTitle}>Label Barcode</Text>
+              <TouchableOpacity onPress={() => setBarcodePreviewProduct(null)}>
+                <Ionicons name="close" size={24} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {barcodePreviewProduct && (
+              <>
+                <Text
+                  style={{
+                    fontSize: 16,
+                    fontWeight: '800',
+                    color: COLORS.textPrimary,
+                    textAlign: 'center',
+                  }}
+                >
+                  {barcodePreviewProduct.name}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontWeight: '700',
+                    color: COLORS.primaryDark,
+                    textAlign: 'center',
+                    marginTop: 2,
+                    marginBottom: 12,
+                  }}
+                >
+                  {formatCurrency(barcodePreviewProduct.price)}
+                </Text>
+
+                <View
+                  style={{
+                    height: 132,
+                    borderRadius: 12,
+                    overflow: 'hidden',
+                    borderWidth: 1,
+                    borderColor: COLORS.border,
+                    backgroundColor: '#FFFFFF',
+                  }}
+                >
+                  {Platform.OS === 'web' ? (
+                    <View
+                      style={{
+                        flex: 1,
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        padding: 12,
+                      }}
+                    >
+                      <Ionicons name="barcode-outline" size={48} color={COLORS.textPrimary} />
+                      <Text style={{ fontFamily: 'monospace', marginTop: 4, fontWeight: '700' }}>
+                        {barcodePreviewProduct.barcode}
+                      </Text>
+                    </View>
+                  ) : (
+                    <WebView
+                      originWhitelist={['*']}
+                      source={{ html: buildBarcodePreviewHtml(barcodePreviewProduct) }}
+                      scrollEnabled={false}
+                      style={{ flex: 1, backgroundColor: '#FFFFFF' }}
+                    />
+                  )}
+                </View>
+
+                <Text
+                  style={{
+                    fontSize: 11,
+                    color: COLORS.textMuted,
+                    textAlign: 'center',
+                    marginTop: 8,
+                    marginBottom: 16,
+                  }}
+                >
+                  Arahkan kamera kasir (Scan Barcode) ke barcode ini atau cetak sebagai stiker PDF.
+                </Text>
+
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <TouchableOpacity
+                    style={[inventoryStyles.saveBtn, { flex: 1, flexDirection: 'row', gap: 6 }]}
+                    disabled={isPrintingBarcode}
+                    onPress={() => void handlePrintBarcodeLabels([barcodePreviewProduct])}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="print-outline" size={16} color={COLORS.textLight} />
+                    <Text style={inventoryStyles.saveBtnText}>Cetak</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      inventoryStyles.cancelBtn,
+                      {
+                        flex: 1,
+                        flexDirection: 'row',
+                        gap: 6,
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                      },
+                    ]}
+                    disabled={isPrintingBarcode}
+                    onPress={() => void handleShareBarcodePdf([barcodePreviewProduct])}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="share-outline" size={16} color={COLORS.textPrimary} />
+                    <Text style={inventoryStyles.cancelBtnText}>PDF</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );

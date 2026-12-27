@@ -4,10 +4,10 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
@@ -224,6 +224,7 @@ export default function ReceiptScreen() {
   if (!lastTransaction) {
     return (
       <SafeAreaView
+        edges={['left', 'right', 'bottom']}
         style={[
           receiptStyles.container,
           { justifyContent: 'center', alignItems: 'center', padding: 24 },
@@ -331,7 +332,7 @@ export default function ReceiptScreen() {
   }
 
   return (
-    <SafeAreaView style={receiptStyles.container}>
+    <SafeAreaView style={receiptStyles.container} edges={['left', 'right', 'bottom']}>
       <ScrollView
         contentContainerStyle={receiptStyles.scrollContent}
         showsVerticalScrollIndicator={false}

@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { Session, User, AuthError } from '@supabase/supabase-js';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { UserRole } from '../types/cashier';
 
 interface AuthResponse {
   error: string | null;
@@ -17,27 +18,48 @@ interface AuthResponse {
 interface AuthContextType {
   session: Session | null;
   user: User | null;
+  role: UserRole;
+  isAdmin: boolean;
+  branchId: number | null;
   cashierName: string;
   cashierEmail: string;
   isLoading: boolean;
   isSubmitting: boolean;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<AuthResponse>;
-  signUp: (email: string, password: string, name: string) => Promise<AuthResponse>;
+  signUp: (
+    email: string,
+    password: string,
+    name: string,
+    branchId?: number | null
+  ) => Promise<AuthResponse>;
   signOut: () => Promise<AuthResponse>;
-  demoLogin: (name?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function parseUserRole(user: User | null): UserRole {
+  return user?.user_metadata?.role === 'admin' ? 'admin' : 'kasir';
+}
+
+function parseUserBranchId(user: User | null): number | null {
+  const raw = user?.user_metadata?.branch_id;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [demoUser, setDemoUser] = useState<{ name: string; email: string } | null>(null);
 
-  // Ambil sesi awal & dengarkan perubahan status autentikasi dari Supabase
   useEffect(() => {
     let isMounted = true;
 
@@ -74,9 +96,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (isMounted) {
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
-        if (currentSession) {
-          setDemoUser(null);
-        }
         setIsLoading(false);
       }
     });
@@ -88,11 +107,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const getCashierName = useCallback((): string => {
-    if (demoUser) {
-      return demoUser.name;
-    }
     if (!user) {
-      return 'Kasir 01';
+      return 'Kasir';
     }
     const meta = user.user_metadata;
     if (meta?.full_name && typeof meta.full_name === 'string') {
@@ -105,15 +121,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const emailPrefix = user.email.split('@')[0];
       return emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1);
     }
-    return 'Kasir 01';
-  }, [user, demoUser]);
+    return 'Kasir';
+  }, [user]);
 
   const getCashierEmail = useCallback((): string => {
-    if (demoUser) {
-      return demoUser.email;
-    }
     return user?.email ?? '';
-  }, [user, demoUser]);
+  }, [user]);
 
   const signIn = async (email: string, password: string): Promise<AuthResponse> => {
     if (!isSupabaseConfigured) {
@@ -136,7 +149,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setSession(data.session);
       setUser(data.user);
-      setDemoUser(null);
       return { error: null };
     } catch (err) {
       return {
@@ -150,7 +162,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signUp = async (
     email: string,
     password: string,
-    name: string
+    name: string,
+    branchId?: number | null
   ): Promise<AuthResponse> => {
     if (!isSupabaseConfigured) {
       return {
@@ -169,6 +182,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           data: {
             full_name: cleanName,
             cashier_name: cleanName,
+            role: 'kasir',
+            branch_id: branchId ?? null,
           },
         },
       });
@@ -177,7 +192,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: mapAuthErrorMessage(error) };
       }
 
-      // Jika user dibuat tapi session null, artinya Supabase meminta konfirmasi email
       const needsEmailConfirmation = !data.session;
 
       return {
@@ -196,7 +210,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async (): Promise<AuthResponse> => {
     setIsSubmitting(true);
     try {
-      setDemoUser(null);
       setSession(null);
       setUser(null);
 
@@ -218,17 +231,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // Mode Demo berguna saat pengguna ingin mencoba alur sebelum menghubungkan Supabase asli
-  const demoLogin = (name = 'Kasir Demo') => {
-    setDemoUser({
-      name,
-      email: 'demo.kasir@kasirku.local',
-    });
-  };
-
+  const role = parseUserRole(user);
   const value: AuthContextType = {
     session,
     user,
+    role,
+    isAdmin: role === 'admin',
+    branchId: parseUserBranchId(user),
     cashierName: getCashierName(),
     cashierEmail: getCashierEmail(),
     isLoading,
@@ -237,7 +246,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     signIn,
     signUp,
     signOut,
-    demoLogin,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

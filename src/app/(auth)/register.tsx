@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,8 @@ import {
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
+import { fetchBranches } from '../../services/supabaseDataService';
+import { Branch } from '../../types/cashier';
 import { authStyles } from '../../styles/authStyles';
 import { COLORS } from '../../styles/posStyles';
 
@@ -23,8 +25,28 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchBranches()
+      .then((list) => {
+        if (!active) return;
+        setBranches(list);
+        if (list.length > 0) {
+          setSelectedBranchId(list[0].id);
+        }
+      })
+      .catch(() => {
+        // Biarkan kosong jika tabel branches belum dibuat
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleRegister = async () => {
     setErrorMessage(null);
@@ -49,7 +71,12 @@ export default function RegisterScreen() {
       return;
     }
 
-    const { error, needsEmailConfirmation } = await signUp(email, password, name);
+    const { error, needsEmailConfirmation } = await signUp(
+      email,
+      password,
+      name,
+      selectedBranchId
+    );
 
     if (error) {
       setErrorMessage(error);
@@ -227,6 +254,46 @@ export default function RegisterScreen() {
               />
             </View>
           </View>
+
+          {branches.length > 0 && (
+            <View style={authStyles.formGroup}>
+              <Text style={authStyles.label}>Cabang Tugas (Role: Kasir)</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {branches.map((branch) => {
+                  const isActive = selectedBranchId === branch.id;
+                  return (
+                    <TouchableOpacity
+                      key={branch.id}
+                      onPress={() => setSelectedBranchId(branch.id)}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: isActive ? COLORS.primary : COLORS.border,
+                        backgroundColor: isActive
+                          ? COLORS.primaryMuted
+                          : COLORS.surfaceSubtle,
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: isActive
+                            ? COLORS.primaryDark
+                            : COLORS.textSecondary,
+                        }}
+                      >
+                        {branch.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           <TouchableOpacity
             style={[

@@ -51,7 +51,8 @@ export default function CartCheckoutScreen() {
       : grandTotal;
 
   const changeAmount: number = calculateChange(cashPaidAmount, grandTotal);
-  const isPaymentValid: boolean = cart.length > 0;
+  const isPaymentValid: boolean =
+    cart.length > 0 && (paymentMethod !== 'TUNAI' || cashPaidAmount >= grandTotal);
 
   useEffect(() => {
     if (paymentMethod !== 'TUNAI') {
@@ -104,15 +105,6 @@ export default function CartCheckoutScreen() {
 
   function setQuickCash(amount: number): void {
     setCashInput(amount.toString());
-  }
-
-  function handleReturnToCatalog(): void {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/');
   }
 
   function renderCartItem({ item }: { item: CartItem }) {
@@ -235,7 +227,7 @@ export default function CartCheckoutScreen() {
           >
             <Ionicons name="add-circle-outline" size={15} color={COLORS.primary} />
             <Text style={{ fontSize: 12, color: COLORS.primary, fontWeight: '700' }}>
-              Tambah Menu (+push)
+              Tambah Menu
             </Text>
           </TouchableOpacity>
         </View>

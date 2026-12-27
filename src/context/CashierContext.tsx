@@ -7,6 +7,8 @@ import React, {
   ReactNode,
 } from 'react';
 import {
+  Branch,
+  BranchInput,
   Product,
   ProductInput,
   CategoryItem,
@@ -17,14 +19,23 @@ import {
 } from '../types/cashier';
 import { useAuth } from './AuthContext';
 import {
+  fetchBranches,
+  createBranchInDb,
+  updateBranchInDb,
+  deleteBranchInDb,
   fetchCategories,
   fetchProducts,
+  fetchTransactions,
   createProductInDb,
   updateProductInDb,
   deleteProductInDb,
   updateProductStockInDb,
   saveTransactionAndDeductStock,
 } from '../services/supabaseDataService';
+import {
+  notifyLowStock,
+  notifyTransactionCompleted,
+} from '../services/notificationService';
 import {
   calculateSubtotal,
   calculateTax,
@@ -35,14 +46,26 @@ import {
 } from '../utils/cashierUtils';
 
 interface CashierContextType {
+  branches: Branch[];
+  activeBranchId: number | null;
+  activeBranch: Branch | null;
   categories: CategoryItem[];
   products: Product[];
   cart: CartItem[];
+  transactions: Transaction[];
   lastTransaction: Transaction | null;
   isLoadingData: boolean;
+  isLoadingTransactions: boolean;
   isMutating: boolean;
   dataError: string | null;
-  refreshCatalog: () => Promise<void>;
+  transactionsError: string | null;
+  setActiveBranchId: (branchId: number) => void;
+  refreshCatalog: (branchOverride?: number | null) => Promise<void>;
+  refreshBranches: () => Promise<Branch[]>;
+  refreshTransactions: (branchOverride?: number | 'ALL' | null) => Promise<void>;
+  addBranch: (input: BranchInput) => Promise<Branch>;
+  updateBranch: (branch: Branch) => Promise<Branch>;
+  deleteBranch: (branchId: number) => Promise<void>;
   addToCart: (product: Product) => void;
   removeFromCart: (productId: number) => void;
   updateQuantity: (productId: number, delta: number) => void;
@@ -52,6 +75,7 @@ interface CashierContextType {
     cashPaid: number,
     cashierName?: string
   ) => Promise<Transaction>;
+  selectTransactionForReceipt: (transaction: Transaction) => void;
   resetTransaction: () => void;
   addProduct: (newProduct: ProductInput) => Promise<void>;
   updateProduct: (updatedProduct: Product) => Promise<void>;
@@ -66,37 +90,103 @@ interface CashierProviderProps {
 }
 
 export function CashierProvider({ children }: CashierProviderProps) {
-  const { session, user, isLoading: isAuthLoading } = useAuth();
+  const { session, user, isAdmin, branchId: userBranchId, isLoading: isAuthLoading } =
+    useAuth();
 
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [lastTransaction, setLastTransaction] = useState<Transaction | null>(null);
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
+  const [isLoadingTransactions, setIsLoadingTransactions] = useState<boolean>(false);
   const [isMutating, setIsMutating] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [transactionsError, setTransactionsError] = useState<string | null>(null);
 
-  const refreshCatalog = useCallback(async (): Promise<void> => {
-    setIsLoadingData(true);
-    setDataError(null);
+  const activeBranchId = isAdmin
+    ? selectedBranchId ?? userBranchId ?? branches[0]?.id ?? null
+    : userBranchId ?? branches[0]?.id ?? null;
 
-    try {
-      const [loadedCategories, loadedProducts] = await Promise.all([
-        fetchCategories(),
-        fetchProducts(),
-      ]);
-      setCategories(loadedCategories);
-      setProducts(loadedProducts);
-    } catch (err) {
-      setDataError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal memuat data katalog dari Supabase.'
-      );
-    } finally {
-      setIsLoadingData(false);
-    }
+  const activeBranch =
+    branches.find((b) => b.id === activeBranchId) ?? null;
+
+  const refreshBranches = useCallback(async (): Promise<Branch[]> => {
+    const loadedBranches = await fetchBranches();
+    setBranches(loadedBranches);
+    return loadedBranches;
   }, []);
+
+  const refreshCatalog = useCallback(
+    async (branchOverride?: number | null): Promise<void> => {
+      setIsLoadingData(true);
+      setDataError(null);
+
+      try {
+        const [loadedBranches, loadedCategories] = await Promise.all([
+          fetchBranches(),
+          fetchCategories(),
+        ]);
+        setBranches(loadedBranches);
+        setCategories(loadedCategories);
+
+        const resolvedBranchId =
+          typeof branchOverride === 'number'
+            ? branchOverride
+            : isAdmin
+              ? selectedBranchId ?? userBranchId ?? loadedBranches[0]?.id ?? null
+              : userBranchId ?? loadedBranches[0]?.id ?? null;
+
+        if (isAdmin && selectedBranchId === null && resolvedBranchId !== null) {
+          setSelectedBranchId(resolvedBranchId);
+        }
+
+        const loadedProducts = await fetchProducts(resolvedBranchId);
+        setProducts(loadedProducts);
+      } catch (err) {
+        setDataError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat data katalog dari Supabase.'
+        );
+      } finally {
+        setIsLoadingData(false);
+      }
+    },
+    [isAdmin, selectedBranchId, userBranchId]
+  );
+
+  const refreshTransactions = useCallback(
+    async (branchOverride?: number | 'ALL' | null): Promise<void> => {
+      setIsLoadingTransactions(true);
+      setTransactionsError(null);
+
+      try {
+        const filterBranchId =
+          branchOverride === 'ALL'
+            ? null
+            : typeof branchOverride === 'number'
+              ? branchOverride
+              : isAdmin
+                ? null
+                : activeBranchId;
+
+        const loadedTransactions = await fetchTransactions(filterBranchId);
+        setTransactions(loadedTransactions);
+      } catch (err) {
+        setTransactionsError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat riwayat transaksi dari Supabase.'
+        );
+      } finally {
+        setIsLoadingTransactions(false);
+      }
+    },
+    [isAdmin, activeBranchId]
+  );
 
   useEffect(() => {
     if (isAuthLoading) {
@@ -104,15 +194,64 @@ export function CashierProvider({ children }: CashierProviderProps) {
     }
 
     if (!session && !user) {
+      setBranches([]);
+      setSelectedBranchId(null);
       setCategories([]);
       setProducts([]);
       setCart([]);
+      setTransactions([]);
+      setLastTransaction(null);
       setDataError(null);
+      setTransactionsError(null);
       return;
     }
 
     void refreshCatalog();
   }, [session, user, isAuthLoading, refreshCatalog]);
+
+  function setActiveBranchId(nextBranchId: number): void {
+    if (!isAdmin || nextBranchId === activeBranchId) {
+      return;
+    }
+    setSelectedBranchId(nextBranchId);
+    setCart([]);
+    void refreshCatalog(nextBranchId);
+  }
+
+  async function addBranch(input: BranchInput): Promise<Branch> {
+    setIsMutating(true);
+    try {
+      const created = await createBranchInDb(input);
+      setBranches((prev) => [...prev, created]);
+      return created;
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
+  async function updateBranch(branch: Branch): Promise<Branch> {
+    setIsMutating(true);
+    try {
+      const updated = await updateBranchInDb(branch);
+      setBranches((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
+      return updated;
+    } finally {
+      setIsMutating(false);
+    }
+  }
+
+  async function deleteBranch(branchId: number): Promise<void> {
+    setIsMutating(true);
+    try {
+      await deleteBranchInDb(branchId);
+      setBranches((prev) => prev.filter((b) => b.id !== branchId));
+      if (selectedBranchId === branchId) {
+        setSelectedBranchId(null);
+      }
+    } finally {
+      setIsMutating(false);
+    }
+  }
 
   function addToCart(product: Product): void {
     if (product.stock <= 0) {
@@ -181,15 +320,6 @@ export function CashierProvider({ children }: CashierProviderProps) {
       subtotal: cartItem.product.price * cartItem.quantity,
     }));
 
-    const stockUpdates = cart.map((cartItem) => {
-      const matched = products.find((p) => p.id === cartItem.product.id);
-      const currentStock = matched ? matched.stock : cartItem.product.stock;
-      return {
-        productId: cartItem.product.id,
-        newStock: Math.max(0, currentStock - cartItem.quantity),
-      };
-    });
-
     setIsMutating(true);
     try {
       const savedTransaction = await saveTransactionAndDeductStock({
@@ -202,24 +332,31 @@ export function CashierProvider({ children }: CashierProviderProps) {
         paymentMethod,
         cashPaid,
         change,
-        cashierName: cashierName || 'Kasir 01',
+        cashierName: cashierName || 'Kasir',
         userId: user?.id ?? null,
-        stockUpdates,
+        branchId: activeBranchId,
+        branchName: activeBranch?.name,
       });
 
-      setProducts((currentProducts) =>
-        currentProducts.map((p) => {
-          const update = stockUpdates.find((u) => u.productId === p.id);
-          return update ? { ...p, stock: update.newStock } : p;
-        })
-      );
-
       setLastTransaction(savedTransaction);
+      setTransactions((prev) => [savedTransaction, ...prev]);
       setCart([]);
+
+      // Notifikasi operasional otomatis (best-effort)
+      void notifyTransactionCompleted(savedTransaction);
+      if (savedTransaction.lowStockItems && savedTransaction.lowStockItems.length > 0) {
+        void notifyLowStock(savedTransaction.lowStockItems, activeBranch?.name, isAdmin);
+      }
+
+      void refreshCatalog(activeBranchId);
       return savedTransaction;
     } finally {
       setIsMutating(false);
     }
+  }
+
+  function selectTransactionForReceipt(transaction: Transaction): void {
+    setLastTransaction(transaction);
   }
 
   function resetTransaction(): void {
@@ -229,7 +366,7 @@ export function CashierProvider({ children }: CashierProviderProps) {
   async function addProduct(newProductData: ProductInput): Promise<void> {
     setIsMutating(true);
     try {
-      const created = await createProductInDb(newProductData);
+      const created = await createProductInDb(newProductData, activeBranchId);
       setProducts((currentProducts) => [created, ...currentProducts]);
     } finally {
       setIsMutating(false);
@@ -237,9 +374,14 @@ export function CashierProvider({ children }: CashierProviderProps) {
   }
 
   async function updateProduct(updatedProduct: Product): Promise<void> {
+    const previous = products.find((p) => p.id === updatedProduct.id);
     setIsMutating(true);
     try {
-      const saved = await updateProductInDb(updatedProduct);
+      const saved = await updateProductInDb(
+        updatedProduct,
+        previous?.imageUri,
+        activeBranchId
+      );
       setProducts((currentProducts) =>
         currentProducts.map((p) => (p.id === saved.id ? saved : p))
       );
@@ -263,9 +405,10 @@ export function CashierProvider({ children }: CashierProviderProps) {
   }
 
   async function deleteProduct(productId: number): Promise<void> {
+    const target = products.find((p) => p.id === productId);
     setIsMutating(true);
     try {
-      await deleteProductInDb(productId);
+      await deleteProductInDb(productId, target?.imageUri);
       setProducts((currentProducts) =>
         currentProducts.filter((p) => p.id !== productId)
       );
@@ -284,7 +427,7 @@ export function CashierProvider({ children }: CashierProviderProps) {
     }
 
     const updatedStock = Math.max(0, target.stock + delta);
-    await updateProductStockInDb(productId, updatedStock);
+    await updateProductStockInDb(productId, updatedStock, activeBranchId);
 
     setProducts((currentProducts) =>
       currentProducts.map((p) =>
@@ -304,24 +447,45 @@ export function CashierProvider({ children }: CashierProviderProps) {
         )
         .filter((item) => item.quantity > 0)
     );
+
+    if (delta < 0 && updatedStock <= 10) {
+      void notifyLowStock(
+        [{ productId, name: target.name, stock: updatedStock }],
+        activeBranch?.name,
+        isAdmin
+      );
+    }
   }
 
   return (
     <CashierContext.Provider
       value={{
+        branches,
+        activeBranchId,
+        activeBranch,
         categories,
         products,
         cart,
+        transactions,
         lastTransaction,
         isLoadingData,
+        isLoadingTransactions,
         isMutating,
         dataError,
+        transactionsError,
+        setActiveBranchId,
         refreshCatalog,
+        refreshBranches,
+        refreshTransactions,
+        addBranch,
+        updateBranch,
+        deleteBranch,
         addToCart,
         removeFromCart,
         updateQuantity,
         clearCart,
         completeCheckout,
+        selectTransactionForReceipt,
         resetTransaction,
         addProduct,
         updateProduct,

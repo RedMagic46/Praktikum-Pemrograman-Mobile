@@ -2,29 +2,12 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance, SchedulableTriggerInputTypes } from 'expo-notifications';
+import { LowStockAlertItem, Transaction, UserRole } from '../types/cashier';
+import { formatCurrency } from '../utils/cashierUtils';
+import { upsertPushTokenInDb } from './supabaseDataService';
 
-export const DEFAULT_ANDROID_CHANNEL_ID = 'kasirku-default';
-
-export interface PushPermissionResult {
-  granted: boolean;
-  canAskAgain: boolean;
-  status: string;
-}
-
-export interface PushTokenRegistrationResult {
-  ok: boolean;
-  token?: string;
-  projectId?: string;
-  channelConfigured: boolean;
-  message: string;
-}
-
-export interface ScheduleLocalNotificationInput {
-  title: string;
-  body: string;
-  delaySeconds: number;
-  data?: Record<string, unknown>;
-}
+export const DEFAULT_ANDROID_CHANNEL_ID = 'kasirku-operational';
+const DAILY_CLOSING_TAG = 'daily-closing-reminder';
 
 export async function ensureAndroidNotificationChannel(): Promise<boolean> {
   if (Platform.OS !== 'android') {
@@ -32,9 +15,9 @@ export async function ensureAndroidNotificationChannel(): Promise<boolean> {
   }
 
   await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
-    name: 'Notifikasi KasirKu',
-    description: 'Saluran utama untuk pengingat lokal dan push notification KasirKu.',
-    importance: AndroidImportance.MAX,
+    name: 'Notifikasi Operasional KasirKu',
+    description: 'Peringatan stok menipis, konfirmasi transaksi, dan pengingat tutup kasir.',
+    importance: AndroidImportance.HIGH,
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#059669',
     sound: 'default',
@@ -43,39 +26,18 @@ export async function ensureAndroidNotificationChannel(): Promise<boolean> {
   return true;
 }
 
-export async function getNotificationPermissionStatus(): Promise<PushPermissionResult> {
+export async function ensureNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') {
-    return {
-      granted: false,
-      canAskAgain: false,
-      status: 'unavailable-web',
-    };
-  }
-
-  const settings = await Notifications.getPermissionsAsync();
-  return {
-    granted: settings.granted,
-    canAskAgain: settings.canAskAgain,
-    status: settings.status,
-  };
-}
-
-export async function requestNotificationPermission(): Promise<PushPermissionResult> {
-  if (Platform.OS === 'web') {
-    return {
-      granted: false,
-      canAskAgain: false,
-      status: 'unavailable-web',
-    };
+    return false;
   }
 
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) {
-    return {
-      granted: true,
-      canAskAgain: current.canAskAgain,
-      status: current.status,
-    };
+    return true;
+  }
+
+  if (!current.canAskAgain) {
+    return false;
   }
 
   const requested = await Notifications.requestPermissionsAsync({
@@ -86,14 +48,10 @@ export async function requestNotificationPermission(): Promise<PushPermissionRes
     },
   });
 
-  return {
-    granted: requested.granted,
-    canAskAgain: requested.canAskAgain,
-    status: requested.status,
-  };
+  return requested.granted;
 }
 
-export function getExpoProjectId(): string | undefined {
+function getExpoProjectId(): string | undefined {
   const extraProjectId = Constants.expoConfig?.extra?.eas?.projectId;
   if (typeof extraProjectId === 'string' && extraProjectId.trim().length > 0) {
     return extraProjectId.trim();
@@ -107,128 +65,169 @@ export function getExpoProjectId(): string | undefined {
   return undefined;
 }
 
-export async function registerForPushNotificationsAsync(): Promise<PushTokenRegistrationResult> {
+/**
+ * Mendaftarkan Expo Push Token secara otomatis di background dan menyimpannya
+ * ke tabel `public.push_tokens` di Supabase untuk kebutuhan operasional.
+ */
+export async function syncPushTokenInBackground(params: {
+  userId: string;
+  role: UserRole;
+  branchId: number | null;
+}): Promise<void> {
   if (Platform.OS === 'web') {
-    return {
-      ok: false,
-      channelConfigured: false,
-      message:
-        'Pendaftaran ExponentPushToken tidak didukung di browser web. Gunakan perangkat fisik Android/iOS melalui Expo Go atau Development Build.',
-    };
+    return;
   }
-
-  const channelConfigured = await ensureAndroidNotificationChannel();
-
-  const permission = await requestNotificationPermission();
-  if (!permission.granted) {
-    return {
-      ok: false,
-      channelConfigured,
-      message: permission.canAskAgain
-        ? 'Izin notifikasi belum diberikan. Silakan izinkan notifikasi agar perangkat dapat menerima push notification.'
-        : 'Izin notifikasi ditolak permanen. Aktifkan izin melalui Pengaturan perangkat.',
-    };
-  }
-
-  const projectId = getExpoProjectId();
 
   try {
+    await ensureAndroidNotificationChannel();
+    const granted = await ensureNotificationPermission();
+    if (!granted) {
+      return;
+    }
+
+    const projectId = getExpoProjectId();
     const tokenResponse = await Notifications.getExpoPushTokenAsync(
       projectId ? { projectId } : undefined
     );
 
-    return {
-      ok: true,
-      token: tokenResponse.data,
-      projectId,
-      channelConfigured,
-      message: 'ExponentPushToken berhasil diperoleh dari layanan Expo Push.',
-    };
-  } catch (error) {
-    const detail =
-      error instanceof Error ? error.message : 'Gagal mengambil Expo Push Token.';
-
-    const hint = !projectId
-      ? ' Pastikan aplikasi dijalankan di perangkat fisik (bukan emulator) atau konfigurasi EAS projectId di app.json.'
-      : '';
-
-    return {
-      ok: false,
-      projectId,
-      channelConfigured,
-      message: `${detail}${hint}`,
-    };
+    if (tokenResponse.data) {
+      await upsertPushTokenInDb({
+        userId: params.userId,
+        expoPushToken: tokenResponse.data,
+        role: params.role,
+        branchId: params.branchId,
+        platform: Platform.OS,
+      });
+    }
+  } catch {
+    // Silent fallback untuk emulator / environment tanpa projectId
   }
 }
 
-export async function scheduleLocalNotification(
-  input: ScheduleLocalNotificationInput
-): Promise<string> {
-  if (Platform.OS === 'web') {
-    throw new Error(
-      'Penjadwalan notifikasi lokal tidak didukung di browser web. Uji fitur ini di perangkat Android atau iOS.'
-    );
-  }
-
-  const permission = await requestNotificationPermission();
-  if (!permission.granted) {
-    throw new Error(
-      permission.canAskAgain
-        ? 'Izin notifikasi diperlukan sebelum menjadwalkan notifikasi lokal.'
-        : 'Izin notifikasi ditolak permanen. Aktifkan melalui Pengaturan perangkat.'
-    );
-  }
-
-  await ensureAndroidNotificationChannel();
-
-  const cleanDelay = Math.max(0, Math.floor(input.delaySeconds));
-  const trigger: Notifications.NotificationTriggerInput =
-    cleanDelay <= 0
-      ? null
-      : {
-          type: SchedulableTriggerInputTypes.TIME_INTERVAL,
-          seconds: cleanDelay,
-          repeats: false,
-          ...(Platform.OS === 'android'
-            ? { channelId: DEFAULT_ANDROID_CHANNEL_ID }
-            : {}),
-        };
-
-  return Notifications.scheduleNotificationAsync({
-    content: {
-      title: input.title.trim(),
-      body: input.body.trim(),
-      sound: 'default',
-      data: input.data ?? {},
-    },
-    trigger,
-  });
-}
-
-export async function fetchScheduledNotifications(): Promise<
-  Notifications.NotificationRequest[]
-> {
-  if (Platform.OS === 'web') {
-    return [];
-  }
-
-  return Notifications.getAllScheduledNotificationsAsync();
-}
-
-export async function cancelScheduledNotificationById(
-  identifier: string
+/**
+ * Notifikasi lokal instan setelah transaksi berhasil disimpan.
+ */
+export async function notifyTransactionCompleted(
+  transaction: Transaction
 ): Promise<void> {
   if (Platform.OS === 'web') {
     return;
   }
 
-  await Notifications.cancelScheduledNotificationAsync(identifier);
+  try {
+    const granted = await ensureNotificationPermission();
+    if (!granted) {
+      return;
+    }
+    await ensureAndroidNotificationChannel();
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `Transaksi Berhasil (${transaction.invoiceNumber})`,
+        body: `${formatCurrency(transaction.total)} · ${transaction.paymentMethod}${
+          transaction.branchName ? ` · ${transaction.branchName}` : ''
+        }`,
+        sound: 'default',
+        data: {
+          screen: '/receipt',
+          orderId: transaction.invoiceNumber,
+        },
+      },
+      trigger: null,
+    });
+  } catch {
+    // Non-blocking
+  }
 }
 
-export async function cancelAllScheduledNotifications(): Promise<void> {
+/**
+ * Notifikasi lokal peringatan stok menipis (<= 10) setelah transaksi / penyesuaian stok.
+ */
+export async function notifyLowStock(
+  items: LowStockAlertItem[],
+  branchName?: string,
+  isAdmin?: boolean
+): Promise<void> {
+  if (Platform.OS === 'web' || items.length === 0) {
+    return;
+  }
+
+  try {
+    const granted = await ensureNotificationPermission();
+    if (!granted) {
+      return;
+    }
+    await ensureAndroidNotificationChannel();
+
+    const first = items[0];
+    const extraCount = items.length - 1;
+    const branchLabel = branchName ? ` di ${branchName}` : '';
+    const body =
+      extraCount > 0
+        ? `${first.name} (sisa ${first.stock}) dan ${extraCount} menu lainnya hampir habis${branchLabel}.`
+        : `Stok ${first.name} tersisa ${first.stock}${branchLabel}. Segera lakukan restok.`;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Peringatan Stok Menipis',
+        body,
+        sound: 'default',
+        data: {
+          screen: isAdmin ? '/inventory' : '/',
+          productId: first.productId,
+        },
+      },
+      trigger: null,
+    });
+  } catch {
+    // Non-blocking
+  }
+}
+
+/**
+ * Menjadwalkan pengingat tutup kasir harian (21:00 waktu lokal) tanpa duplikasi.
+ */
+export async function ensureDailyClosingReminder(): Promise<void> {
   if (Platform.OS === 'web') {
     return;
   }
 
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  try {
+    const granted = await ensureNotificationPermission();
+    if (!granted) {
+      return;
+    }
+    await ensureAndroidNotificationChannel();
+
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    const alreadyScheduled = scheduled.some(
+      (req) => req.content.data?.tag === DAILY_CLOSING_TAG
+    );
+
+    if (alreadyScheduled) {
+      return;
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Pengingat Tutup Kasir',
+        body: 'Jangan lupa cek ringkasan omzet dan riwayat transaksi hari ini sebelum menutup operasional.',
+        sound: 'default',
+        data: {
+          tag: DAILY_CLOSING_TAG,
+          screen: '/transactions',
+        },
+      },
+      trigger: {
+        type: SchedulableTriggerInputTypes.DAILY,
+        hour: 21,
+        minute: 0,
+        ...(Platform.OS === 'android'
+          ? { channelId: DEFAULT_ANDROID_CHANNEL_ID }
+          : {}),
+      },
+    });
+  } catch {
+    // Non-blocking
+  }
 }
