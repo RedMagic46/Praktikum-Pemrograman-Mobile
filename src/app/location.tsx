@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
 import { Branch } from '../types/cashier';
 import { BranchMapView } from '../components/BranchMapView';
+import { CashierBottomNav } from '../components/CashierBottomNav';
 import { COLORS } from '../styles/posStyles';
 import { deviceAccessStyles } from '../styles/deviceAccessStyles';
 
@@ -182,7 +183,7 @@ export default function LocationBranchesScreen() {
   })();
 
   return (
-    <SafeAreaView style={deviceAccessStyles.container} edges={['left', 'right', 'bottom']}>
+    <SafeAreaView style={deviceAccessStyles.container} edges={['left', 'right']}>
       <ScrollView
         contentContainerStyle={deviceAccessStyles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -467,6 +468,7 @@ export default function LocationBranchesScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <CashierBottomNav />
     </SafeAreaView>
   );
 }

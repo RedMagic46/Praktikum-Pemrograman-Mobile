@@ -9,21 +9,44 @@ import { upsertPushTokenInDb } from './supabaseDataService';
 export const DEFAULT_ANDROID_CHANNEL_ID = 'kasirku-operational';
 const DAILY_CLOSING_TAG = 'daily-closing-reminder';
 
+export interface InAppNotificationPayload {
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+}
+
+type InAppBannerListener = (payload: InAppNotificationPayload) => void;
+let inAppBannerListener: InAppBannerListener | null = null;
+
+export function setInAppBannerListener(listener: InAppBannerListener | null): void {
+  inAppBannerListener = listener;
+}
+
+function emitInAppBanner(payload: InAppNotificationPayload): void {
+  if (inAppBannerListener) {
+    inAppBannerListener(payload);
+  }
+}
+
 export async function ensureAndroidNotificationChannel(): Promise<boolean> {
   if (Platform.OS !== 'android') {
     return false;
   }
 
-  await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
-    name: 'Notifikasi Operasional KasirKu',
-    description: 'Peringatan stok menipis, konfirmasi transaksi, dan pengingat tutup kasir.',
-    importance: AndroidImportance.HIGH,
-    vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#059669',
-    sound: 'default',
-  });
-
-  return true;
+  try {
+    await Notifications.setNotificationChannelAsync(DEFAULT_ANDROID_CHANNEL_ID, {
+      name: 'Notifikasi Operasional KasirKu',
+      description: 'Peringatan stok menipis, konfirmasi transaksi, dan pengingat tutup kasir.',
+      importance: AndroidImportance.HIGH,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#059669',
+      sound: 'default',
+    });
+    return true;
+  } catch (err) {
+    console.warn('[Notification] setNotificationChannelAsync skipped:', err);
+    return false;
+  }
 }
 
 export async function ensureNotificationPermission(): Promise<boolean> {
@@ -110,33 +133,49 @@ export async function syncPushTokenInBackground(params: {
 export async function notifyTransactionCompleted(
   transaction: Transaction
 ): Promise<void> {
+  const title = `Transaksi Berhasil (${transaction.invoiceNumber})`;
+  const body = `${formatCurrency(transaction.total)} · ${transaction.paymentMethod}${
+    transaction.branchName ? ` · ${transaction.branchName}` : ''
+  }`;
+  const data = {
+    screen: '/receipt',
+    orderId: transaction.invoiceNumber,
+  };
+
   if (Platform.OS === 'web') {
+    emitInAppBanner({ title, body, data });
     return;
   }
 
   try {
     const granted = await ensureNotificationPermission();
     if (!granted) {
+      console.warn('[Notification] Permission not granted:', title);
+      emitInAppBanner({ title, body, data });
       return;
     }
-    await ensureAndroidNotificationChannel();
+    const channelReady = await ensureAndroidNotificationChannel();
 
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `Transaksi Berhasil (${transaction.invoiceNumber})`,
-        body: `${formatCurrency(transaction.total)} · ${transaction.paymentMethod}${
-          transaction.branchName ? ` · ${transaction.branchName}` : ''
-        }`,
+        title,
+        body,
         sound: 'default',
-        data: {
-          screen: '/receipt',
-          orderId: transaction.invoiceNumber,
-        },
+        data,
       },
-      trigger: null,
+      trigger:
+        Platform.OS === 'android' && channelReady
+          ? {
+              type: SchedulableTriggerInputTypes.TIME_INTERVAL,
+              seconds: 1,
+              repeats: false,
+              channelId: DEFAULT_ANDROID_CHANNEL_ID,
+            }
+          : null,
     });
-  } catch {
-    // Non-blocking
+  } catch (err) {
+    console.warn('[Notification] scheduleNotificationAsync failed:', title, err);
+    emitInAppBanner({ title, body, data });
   }
 }
 
@@ -148,39 +187,57 @@ export async function notifyLowStock(
   branchName?: string,
   isAdmin?: boolean
 ): Promise<void> {
-  if (Platform.OS === 'web' || items.length === 0) {
+  if (items.length === 0) {
+    return;
+  }
+
+  const first = items[0];
+  const extraCount = items.length - 1;
+  const branchLabel = branchName ? ` di ${branchName}` : '';
+  const title = 'Peringatan Stok Menipis';
+  const body =
+    extraCount > 0
+      ? `${first.name} (sisa ${first.stock}) dan ${extraCount} menu lainnya hampir habis${branchLabel}.`
+      : `Stok ${first.name} tersisa ${first.stock}${branchLabel}. Segera lakukan restok.`;
+  const data = {
+    screen: isAdmin ? '/inventory' : '/',
+    productId: first.productId,
+  };
+
+  if (Platform.OS === 'web') {
+    emitInAppBanner({ title, body, data });
     return;
   }
 
   try {
     const granted = await ensureNotificationPermission();
     if (!granted) {
+      console.warn('[Notification] Permission not granted:', title);
+      emitInAppBanner({ title, body, data });
       return;
     }
-    await ensureAndroidNotificationChannel();
-
-    const first = items[0];
-    const extraCount = items.length - 1;
-    const branchLabel = branchName ? ` di ${branchName}` : '';
-    const body =
-      extraCount > 0
-        ? `${first.name} (sisa ${first.stock}) dan ${extraCount} menu lainnya hampir habis${branchLabel}.`
-        : `Stok ${first.name} tersisa ${first.stock}${branchLabel}. Segera lakukan restok.`;
+    const channelReady = await ensureAndroidNotificationChannel();
 
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'Peringatan Stok Menipis',
+        title,
         body,
         sound: 'default',
-        data: {
-          screen: isAdmin ? '/inventory' : '/',
-          productId: first.productId,
-        },
+        data,
       },
-      trigger: null,
+      trigger:
+        Platform.OS === 'android' && channelReady
+          ? {
+              type: SchedulableTriggerInputTypes.TIME_INTERVAL,
+              seconds: 1,
+              repeats: false,
+              channelId: DEFAULT_ANDROID_CHANNEL_ID,
+            }
+          : null,
     });
-  } catch {
-    // Non-blocking
+  } catch (err) {
+    console.warn('[Notification] scheduleNotificationAsync failed:', title, err);
+    emitInAppBanner({ title, body, data });
   }
 }
 
@@ -197,7 +254,7 @@ export async function ensureDailyClosingReminder(): Promise<void> {
     if (!granted) {
       return;
     }
-    await ensureAndroidNotificationChannel();
+    const channelReady = await ensureAndroidNotificationChannel();
 
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
     const alreadyScheduled = scheduled.some(
@@ -222,7 +279,7 @@ export async function ensureDailyClosingReminder(): Promise<void> {
         type: SchedulableTriggerInputTypes.DAILY,
         hour: 21,
         minute: 0,
-        ...(Platform.OS === 'android'
+        ...(Platform.OS === 'android' && channelReady
           ? { channelId: DEFAULT_ANDROID_CHANNEL_ID }
           : {}),
       },

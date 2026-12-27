@@ -14,9 +14,9 @@ export function processPaymentTransaction(
 ): Promise<PaymentResult> {
   return new Promise<PaymentResult>((resolve, reject) => {
     setTimeout(() => {
-      if (grandTotal <= 0) {
+      if (grandTotal < 0) {
         reject(
-          new Error('Total tagihan tidak valid (Rp 0). Silakan pilih menu terlebih dahulu.')
+          new Error('Total tagihan tidak valid. Silakan periksa kembali pesanan Anda.')
         );
         return;
       }

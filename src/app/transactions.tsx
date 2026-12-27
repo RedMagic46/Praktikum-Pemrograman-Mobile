@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -14,6 +17,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
+import { CashierBottomNav } from '../components/CashierBottomNav';
 import { Transaction } from '../types/cashier';
 import { formatCurrency } from '../utils/cashierUtils';
 import { COLORS } from '../styles/posStyles';
@@ -21,13 +25,9 @@ import { COLORS } from '../styles/posStyles';
 type FilterMode = 'TODAY' | 'ALL';
 
 function isToday(isoDate?: string): boolean {
-  if (!isoDate) {
-    return true;
-  }
+  if (!isoDate) return true;
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) {
-    return false;
-  }
+  if (Number.isNaN(date.getTime())) return false;
   const now = new Date();
   return (
     date.getFullYear() === now.getFullYear() &&
@@ -42,27 +42,32 @@ export default function TransactionsScreen() {
     branches,
     transactions,
     isLoadingTransactions,
+    isMutating,
     transactionsError,
     refreshTransactions,
+    voidTransaction,
     selectTransactionForReceipt,
   } = useCashier();
 
   const [filterMode, setFilterMode] = useState<FilterMode>('TODAY');
   const [branchFilter, setBranchFilter] = useState<number | 'ALL'>('ALL');
+  const [voidTarget, setVoidTarget] = useState<Transaction | null>(null);
+  const [voidReason, setVoidReason] = useState<string>('');
 
   useEffect(() => {
     void refreshTransactions(isAdmin ? branchFilter : undefined);
   }, [refreshTransactions, isAdmin, branchFilter]);
 
   const filteredTransactions = useMemo(() => {
-    if (filterMode === 'ALL') {
-      return transactions;
-    }
+    if (filterMode === 'ALL') return transactions;
     return transactions.filter((tx) => isToday(tx.createdAt));
   }, [transactions, filterMode]);
 
   const totalRevenue = useMemo(
-    () => filteredTransactions.reduce((sum, tx) => sum + tx.total, 0),
+    () =>
+      filteredTransactions
+        .filter((tx) => tx.status !== 'VOIDED')
+        .reduce((sum, tx) => sum + tx.total, 0),
     [filteredTransactions]
   );
 
@@ -74,42 +79,74 @@ export default function TransactionsScreen() {
     [selectTransactionForReceipt]
   );
 
+  async function handleConfirmVoid() {
+    if (!voidTarget) return;
+    try {
+      await voidTransaction(voidTarget.id, voidReason.trim());
+      setVoidTarget(null);
+      setVoidReason('');
+      Alert.alert(
+        'Transaksi Di-Void',
+        `Transaksi ${voidTarget.invoiceNumber} dibatalkan dan stok cabang telah dikembalikan.`
+      );
+    } catch (err) {
+      Alert.alert(
+        'Gagal Void Transaksi',
+        err instanceof Error ? err.message : 'Terjadi kesalahan.'
+      );
+    }
+  }
+
   function renderTransactionItem({ item }: { item: Transaction }) {
     const totalQty = item.items.reduce((sum, i) => sum + i.quantity, 0);
+    const isVoided = item.status === 'VOIDED';
 
     return (
       <TouchableOpacity
-        style={styles.txCard}
+        style={[styles.txCard, isVoided && styles.txCardVoided]}
         onPress={() => handleOpenReceipt(item)}
         activeOpacity={0.75}
       >
         <View style={styles.txTopRow}>
           <View style={styles.txInvoiceRow}>
-            <Ionicons name="receipt-outline" size={16} color={COLORS.primary} />
-            <Text style={styles.txInvoice}>{item.invoiceNumber}</Text>
+            <Ionicons
+              name={isVoided ? 'close-circle-outline' : 'receipt-outline'}
+              size={16}
+              color={isVoided ? COLORS.danger : COLORS.primary}
+            />
+            <Text style={[styles.txInvoice, isVoided && styles.textStrike]}>
+              {item.invoiceNumber}
+            </Text>
           </View>
-          <View
-            style={[
-              styles.methodBadge,
-              item.paymentMethod === 'TUNAI'
-                ? styles.methodCash
-                : item.paymentMethod === 'QRIS'
-                  ? styles.methodQris
-                  : styles.methodDebit,
-            ]}
-          >
-            <Text
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {isVoided && (
+              <View style={[styles.methodBadge, { backgroundColor: COLORS.dangerLight }]}>
+                <Text style={[styles.methodBadgeText, { color: COLORS.danger }]}>VOID</Text>
+              </View>
+            )}
+            <View
               style={[
-                styles.methodBadgeText,
+                styles.methodBadge,
                 item.paymentMethod === 'TUNAI'
-                  ? { color: COLORS.primaryDark }
+                  ? styles.methodCash
                   : item.paymentMethod === 'QRIS'
-                    ? { color: COLORS.secondary }
-                    : { color: '#6D28D9' },
+                    ? styles.methodQris
+                    : styles.methodDebit,
               ]}
             >
-              {item.paymentMethod}
-            </Text>
+              <Text
+                style={[
+                  styles.methodBadgeText,
+                  item.paymentMethod === 'TUNAI'
+                    ? { color: COLORS.primaryDark }
+                    : item.paymentMethod === 'QRIS'
+                      ? { color: COLORS.secondary }
+                      : { color: '#6D28D9' },
+                ]}
+              >
+                {item.paymentMethod}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -117,26 +154,54 @@ export default function TransactionsScreen() {
           {item.date} · Kasir: {item.cashierName}
           {item.branchName ? ` · ${item.branchName}` : ''}
         </Text>
+        {(item.customerName || item.tableNumber) && (
+          <Text style={styles.txMetaSub}>
+            {item.customerName ? `Pelanggan: ${item.customerName}` : ''}
+            {item.customerName && item.tableNumber ? ' · ' : ''}
+            {item.tableNumber ? `Meja: ${item.tableNumber}` : ''}
+          </Text>
+        )}
 
         <View style={styles.txBottomRow}>
           <Text style={styles.txItemCount}>
             {item.items.length} jenis ({totalQty} qty)
+            {(item.discountAmount ?? 0) > 0
+              ? ` · Diskon ${formatCurrency(item.discountAmount ?? 0)}`
+              : ''}
           </Text>
           <View style={styles.txTotalRow}>
-            <Text style={styles.txTotal}>{formatCurrency(item.total)}</Text>
+            <Text style={[styles.txTotal, isVoided && styles.textStrike]}>
+              {formatCurrency(item.total)}
+            </Text>
             <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
           </View>
         </View>
+
+        {isAdmin && !isVoided && (
+          <View style={styles.adminActionRow}>
+            <TouchableOpacity
+              style={styles.voidBtn}
+              onPress={() => {
+                setVoidTarget(item);
+                setVoidReason('');
+              }}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="return-up-back-outline" size={14} color={COLORS.danger} />
+              <Text style={styles.voidBtnText}>Void / Refund</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </TouchableOpacity>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <View style={styles.summaryCard}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>
-            {filterMode === 'TODAY' ? 'Omzet Hari Ini' : 'Total Omzet'}
+            {filterMode === 'TODAY' ? 'Omzet Bersih Hari Ini' : 'Total Omzet Bersih'}
           </Text>
           <Text style={styles.summaryValueRevenue}>
             {formatCurrency(totalRevenue)}
@@ -153,10 +218,7 @@ export default function TransactionsScreen() {
 
       <View style={styles.filterRow}>
         <TouchableOpacity
-          style={[
-            styles.filterChip,
-            filterMode === 'TODAY' && styles.filterChipActive,
-          ]}
+          style={[styles.filterChip, filterMode === 'TODAY' && styles.filterChipActive]}
           onPress={() => setFilterMode('TODAY')}
           activeOpacity={0.75}
         >
@@ -171,10 +233,7 @@ export default function TransactionsScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[
-            styles.filterChip,
-            filterMode === 'ALL' && styles.filterChipActive,
-          ]}
+          style={[styles.filterChip, filterMode === 'ALL' && styles.filterChipActive]}
           onPress={() => setFilterMode('ALL')}
           activeOpacity={0.75}
         >
@@ -190,53 +249,55 @@ export default function TransactionsScreen() {
       </View>
 
       {isAdmin && branches.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 6, paddingBottom: 8 }}
-        >
-          <TouchableOpacity
-            style={[
-              styles.filterChip,
-              branchFilter === 'ALL' && styles.filterChipActive,
-            ]}
-            onPress={() => setBranchFilter('ALL')}
+        <View style={{ flexShrink: 0, marginBottom: 10 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{
+              paddingHorizontal: 16,
+              gap: 8,
+              alignItems: 'center',
+              paddingVertical: 2,
+            }}
           >
-            <Text
-              style={[
-                styles.filterChipText,
-                branchFilter === 'ALL' && styles.filterChipTextActive,
-              ]}
+            <TouchableOpacity
+              style={[styles.filterChip, branchFilter === 'ALL' && styles.filterChipActive]}
+              onPress={() => setBranchFilter('ALL')}
             >
-              Semua Cabang
-            </Text>
-          </TouchableOpacity>
-          {branches.map((branch) => {
-            const active = branchFilter === branch.id;
-            return (
-              <TouchableOpacity
-                key={branch.id}
-                style={[styles.filterChip, active && styles.filterChipActive]}
-                onPress={() => setBranchFilter(branch.id)}
+              <Text
+                style={[
+                  styles.filterChipText,
+                  branchFilter === 'ALL' && styles.filterChipTextActive,
+                ]}
               >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    active && styles.filterChipTextActive,
-                  ]}
+                Semua Cabang
+              </Text>
+            </TouchableOpacity>
+            {branches.map((branch) => {
+              const active = branchFilter === branch.id;
+              return (
+                <TouchableOpacity
+                  key={branch.id}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                  onPress={() => setBranchFilter(branch.id)}
                 >
-                  {branch.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+                  <Text
+                    style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                  >
+                    {branch.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
       )}
 
       {transactionsError ? (
         <TouchableOpacity
           style={styles.errorBanner}
-          onPress={() => void refreshTransactions()}
+          onPress={() => void refreshTransactions(isAdmin ? branchFilter : undefined)}
           activeOpacity={0.8}
         >
           <Ionicons name="warning-outline" size={16} color={COLORS.danger} />
@@ -255,7 +316,7 @@ export default function TransactionsScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isLoadingTransactions}
-            onRefresh={() => void refreshTransactions()}
+            onRefresh={() => void refreshTransactions(isAdmin ? branchFilter : undefined)}
             colors={[COLORS.primary]}
           />
         }
@@ -269,34 +330,69 @@ export default function TransactionsScreen() {
             </View>
           ) : (
             <View style={styles.emptyBox}>
-              <Ionicons
-                name="receipt-outline"
-                size={44}
-                color={COLORS.textMuted}
-              />
+              <Ionicons name="receipt-outline" size={44} color={COLORS.textMuted} />
               <Text style={styles.emptyTitle}>
                 {filterMode === 'TODAY'
                   ? 'Belum Ada Transaksi Hari Ini'
                   : 'Belum Ada Riwayat Transaksi'}
               </Text>
               <Text style={styles.emptySubtitle}>
-                {filterMode === 'TODAY'
-                  ? 'Coba ubah filter ke "Semua" atau selesaikan transaksi baru di katalog.'
-                  : 'Transaksi yang berhasil dibayar akan tampil di halaman ini.'}
+                Transaksi yang berhasil dibayar akan tampil di halaman ini.
               </Text>
             </View>
           )
         }
       />
+
+      {/* Modal Konfirmasi Void / Refund (Admin) */}
+      <Modal
+        visible={Boolean(voidTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVoidTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Void / Refund Transaksi</Text>
+            <Text style={styles.modalSub}>
+              Faktur {voidTarget?.invoiceNumber} ({formatCurrency(voidTarget?.total ?? 0)}) akan dibatalkan dan seluruh stok produk otomatis dikembalikan.
+            </Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Alasan pembatalan (contoh: salah input pesanan)"
+              value={voidReason}
+              onChangeText={setVoidReason}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setVoidTarget(null)}
+              >
+                <Text style={styles.modalCancelText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalVoidBtn, isMutating && { opacity: 0.6 }]}
+                disabled={isMutating}
+                onPress={() => void handleConfirmVoid()}
+              >
+                {isMutating ? (
+                  <ActivityIndicator size="small" color={COLORS.textLight} />
+                ) : (
+                  <Text style={styles.modalVoidText}>Konfirmasi Void</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <CashierBottomNav />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
+  container: { flex: 1, backgroundColor: COLORS.background },
   summaryCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -308,23 +404,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  summaryItem: {
-    flex: 1,
-  },
-  summaryItemRight: {
-    alignItems: 'flex-end',
-    paddingLeft: 16,
-  },
-  summaryDivider: {
-    width: 1,
-    height: 36,
-    backgroundColor: COLORS.border,
-  },
-  summaryLabel: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
+  summaryItem: { flex: 1 },
+  summaryItemRight: { alignItems: 'flex-end', paddingLeft: 16 },
+  summaryDivider: { width: 1, height: 36, backgroundColor: COLORS.border },
+  summaryLabel: { fontSize: 12, color: COLORS.textSecondary, fontWeight: '600' },
   summaryValueRevenue: {
     fontSize: 20,
     fontWeight: '800',
@@ -352,18 +435,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  filterChipActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  filterChipText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-  },
-  filterChipTextActive: {
-    color: COLORS.textLight,
-  },
+  filterChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  filterChipText: { fontSize: 12, fontWeight: '700', color: COLORS.textSecondary },
+  filterChipTextActive: { color: COLORS.textLight },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -374,15 +448,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.dangerLight,
     gap: 7,
   },
-  errorText: {
-    flex: 1,
-    fontSize: 12,
-    color: COLORS.danger,
-  },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 24,
-  },
+  errorText: { flex: 1, fontSize: 12, color: COLORS.danger },
+  listContent: { paddingHorizontal: 16, paddingBottom: 24 },
   txCard: {
     backgroundColor: COLORS.surface,
     borderRadius: 14,
@@ -391,44 +458,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  txTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  txInvoiceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  txInvoice: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  methodBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  methodCash: {
-    backgroundColor: COLORS.primaryMuted,
-  },
-  methodQris: {
-    backgroundColor: COLORS.secondaryLight,
-  },
-  methodDebit: {
-    backgroundColor: '#EDE9FE',
-  },
-  methodBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  txMeta: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 6,
-  },
+  txCardVoided: { backgroundColor: '#FEF2F2', borderColor: '#FECACA', opacity: 0.85 },
+  textStrike: { textDecorationLine: 'line-through', color: COLORS.textMuted },
+  txTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  txInvoiceRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  txInvoice: { fontSize: 14, fontWeight: '800', color: COLORS.textPrimary },
+  methodBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  methodCash: { backgroundColor: COLORS.primaryMuted },
+  methodQris: { backgroundColor: COLORS.secondaryLight },
+  methodDebit: { backgroundColor: '#EDE9FE' },
+  methodBadgeText: { fontSize: 10, fontWeight: '800' },
+  txMeta: { fontSize: 12, color: COLORS.textSecondary, marginTop: 6 },
+  txMetaSub: { fontSize: 11, color: COLORS.primaryDark, fontWeight: '600', marginTop: 2 },
   txBottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -438,37 +479,68 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.surfaceSubtle,
   },
-  txItemCount: {
-    fontSize: 12,
-    color: COLORS.textMuted,
-    fontWeight: '600',
+  txItemCount: { fontSize: 11, color: COLORS.textMuted, fontWeight: '600', flex: 1 },
+  txTotalRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  txTotal: { fontSize: 15, fontWeight: '800', color: COLORS.textPrimary },
+  adminActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 8,
   },
-  txTotalRow: {
+  voidBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: COLORS.dangerLight,
   },
-  txTotal: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  emptyBox: {
+  voidBtnText: { fontSize: 11, fontWeight: '700', color: COLORS.danger },
+  emptyBox: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 24 },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: COLORS.textPrimary, marginTop: 12 },
+  emptySubtitle: { fontSize: 13, color: COLORS.textMuted, marginTop: 6, textAlign: 'center' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 24,
+    padding: 20,
   },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginTop: 12,
-    textAlign: 'center',
+  modalCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    padding: 20,
+    width: '100%',
+    maxWidth: 360,
   },
-  emptySubtitle: {
+  modalTitle: { fontSize: 17, fontWeight: '800', color: COLORS.textPrimary },
+  modalSub: { fontSize: 12, color: COLORS.textSecondary, marginTop: 6, marginBottom: 12 },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 13,
-    color: COLORS.textMuted,
-    marginTop: 6,
-    textAlign: 'center',
+    backgroundColor: COLORS.surfaceSubtle,
   },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+  },
+  modalCancelText: { fontSize: 13, fontWeight: '700', color: COLORS.textSecondary },
+  modalVoidBtn: {
+    flex: 1.2,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: COLORS.danger,
+    alignItems: 'center',
+  },
+  modalVoidText: { fontSize: 13, fontWeight: '700', color: COLORS.textLight },
 });

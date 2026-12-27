@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   View,
@@ -16,10 +16,11 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useCashier } from '../context/CashierContext';
 import { useAuth } from '../context/AuthContext';
-import { CartItem, PaymentMethod } from '../types/cashier';
+import { CartItem, PaymentMethod, Promo } from '../types/cashier';
 import {
   formatCurrency,
   calculateSubtotal,
+  calculateDiscount,
   calculateTax,
   calculateGrandTotal,
   calculateChange,
@@ -29,7 +30,14 @@ import { COLORS } from '../styles/posStyles';
 import { processPaymentTransaction } from '../services/paymentService';
 
 export default function CartCheckoutScreen() {
-  const { cart, updateQuantity, clearCart, completeCheckout } = useCashier();
+  const {
+    cart,
+    promos,
+    updateQuantity,
+    updateItemNote,
+    clearCart,
+    completeCheckout,
+  } = useCashier();
   const { cashierName } = useAuth();
 
   const params = useLocalSearchParams<{ method?: PaymentMethod }>();
@@ -38,12 +46,20 @@ export default function CartCheckoutScreen() {
     params.method || 'TUNAI'
   );
   const [cashInput, setCashInput] = useState<string>('');
-
+  const [customerName, setCustomerName] = useState<string>('');
+  const [tableNumber, setTableNumber] = useState<string>('');
+  const [promoCodeInput, setPromoCodeInput] = useState<string>('');
+  const [selectedPromo, setSelectedPromo] = useState<Promo | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
+  const activePromos = useMemo(() => promos.filter((p) => p.isActive), [promos]);
+
   const subtotal: number = calculateSubtotal(cart);
-  const tax: number = calculateTax(subtotal, 0.11);
-  const grandTotal: number = calculateGrandTotal(subtotal, tax);
+  const discountAmount: number = calculateDiscount(subtotal, selectedPromo);
+  const subtotalAfterDiscount: number = Math.max(0, subtotal - discountAmount);
+  const tax: number = calculateTax(subtotalAfterDiscount, 0.11);
+  const grandTotal: number = calculateGrandTotal(subtotalAfterDiscount, tax);
 
   const cashPaidAmount: number =
     paymentMethod === 'TUNAI'
@@ -59,6 +75,47 @@ export default function CartCheckoutScreen() {
       setCashInput(grandTotal > 0 ? grandTotal.toString() : '');
     }
   }, [paymentMethod, grandTotal]);
+
+  function handleApplyPromoCode(): void {
+    setPromoError(null);
+    const code = promoCodeInput.trim().toUpperCase();
+    if (!code) {
+      setSelectedPromo(null);
+      return;
+    }
+
+    const found = activePromos.find((p) => p.code.toUpperCase() === code);
+    if (!found) {
+      setPromoError(`Kode promo "${code}" tidak ditemukan atau nonaktif.`);
+      setSelectedPromo(null);
+      return;
+    }
+    if (subtotal < found.minPurchase) {
+      setPromoError(
+        `Minimal belanja ${formatCurrency(found.minPurchase)} untuk kode ${found.code}.`
+      );
+      setSelectedPromo(null);
+      return;
+    }
+    setSelectedPromo(found);
+  }
+
+  function handleTogglePromoChip(promo: Promo): void {
+    setPromoError(null);
+    if (selectedPromo?.id === promo.id) {
+      setSelectedPromo(null);
+      setPromoCodeInput('');
+      return;
+    }
+    if (subtotal < promo.minPurchase) {
+      setPromoError(
+        `Minimal belanja ${formatCurrency(promo.minPurchase)} untuk kode ${promo.code}.`
+      );
+      return;
+    }
+    setSelectedPromo(promo);
+    setPromoCodeInput(promo.code);
+  }
 
   function handleGoBack(): void {
     if (router.canGoBack()) {
@@ -86,9 +143,12 @@ export default function CartCheckoutScreen() {
     setIsProcessing(true);
 
     processPaymentTransaction(paymentMethod, cashPaidAmount, grandTotal)
-      .then(async (result) => {
-        await completeCheckout(paymentMethod, cashPaidAmount, cashierName);
-        Alert.alert('Pembayaran Berhasil', result.message);
+      .then(async () => {
+        await completeCheckout(paymentMethod, cashPaidAmount, cashierName, {
+          promo: discountAmount > 0 ? selectedPromo : null,
+          customerName,
+          tableNumber,
+        });
         router.replace('/receipt');
       })
       .catch((error: unknown) => {
@@ -111,57 +171,76 @@ export default function CartCheckoutScreen() {
     const itemSubtotal = item.product.price * item.quantity;
 
     return (
-      <View style={cartStyles.cartItemCard}>
-        <View style={cartStyles.itemIconWrapper}>
-          {item.product.imageUri ? (
-            <Image
-              source={{ uri: item.product.imageUri }}
-              style={{ width: 36, height: 36, borderRadius: 6 }}
-              resizeMode="cover"
-              accessibilityLabel={item.product.name}
-            />
-          ) : (
-            <Ionicons
-              name={item.product.iconName as any}
-              size={24}
-              color={COLORS.primary}
-            />
-          )}
+      <View style={[cartStyles.cartItemCard, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={cartStyles.itemIconWrapper}>
+            {item.product.imageUri ? (
+              <Image
+                source={{ uri: item.product.imageUri }}
+                style={{ width: 36, height: 36, borderRadius: 6 }}
+                resizeMode="cover"
+                accessibilityLabel={item.product.name}
+              />
+            ) : (
+              <Ionicons
+                name={item.product.iconName as any}
+                size={24}
+                color={COLORS.primary}
+              />
+            )}
+          </View>
+
+          <View style={cartStyles.itemInfo}>
+            <Text style={cartStyles.itemName}>{item.product.name}</Text>
+            <Text style={cartStyles.itemPrice}>
+              {formatCurrency(item.product.price)} x {item.quantity}
+            </Text>
+            <Text style={cartStyles.itemSubtotal}>
+              {formatCurrency(itemSubtotal)}
+            </Text>
+          </View>
+
+          <View style={cartStyles.qtyControlRow}>
+            <TouchableOpacity
+              style={cartStyles.qtyButton}
+              onPress={() => updateQuantity(item.product.id, -1)}
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name={item.quantity === 1 ? 'trash-outline' : 'remove'}
+                size={16}
+                color={item.quantity === 1 ? COLORS.danger : COLORS.textPrimary}
+              />
+            </TouchableOpacity>
+
+            <Text style={cartStyles.qtyText}>{item.quantity}</Text>
+
+            <TouchableOpacity
+              style={cartStyles.qtyButton}
+              onPress={() => updateQuantity(item.product.id, 1)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="add" size={16} color={COLORS.primary} />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        <View style={cartStyles.itemInfo}>
-          <Text style={cartStyles.itemName}>{item.product.name}</Text>
-          <Text style={cartStyles.itemPrice}>
-            {formatCurrency(item.product.price)} x {item.quantity}
-          </Text>
-          <Text style={cartStyles.itemSubtotal}>
-            {formatCurrency(itemSubtotal)}
-          </Text>
-        </View>
-
-        <View style={cartStyles.qtyControlRow}>
-          <TouchableOpacity
-            style={cartStyles.qtyButton}
-            onPress={() => updateQuantity(item.product.id, -1)}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name={item.quantity === 1 ? 'trash-outline' : 'remove'}
-              size={16}
-              color={item.quantity === 1 ? COLORS.danger : COLORS.textPrimary}
-            />
-          </TouchableOpacity>
-
-          <Text style={cartStyles.qtyText}>{item.quantity}</Text>
-
-          <TouchableOpacity
-            style={cartStyles.qtyButton}
-            onPress={() => updateQuantity(item.product.id, 1)}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="add" size={16} color={COLORS.primary} />
-          </TouchableOpacity>
-        </View>
+        <TextInput
+          style={{
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            borderRadius: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            fontSize: 12,
+            color: COLORS.textPrimary,
+            backgroundColor: COLORS.surfaceSubtle,
+          }}
+          placeholder="Catatan item (contoh: es sedikit, tidak pedas)..."
+          placeholderTextColor={COLORS.textMuted}
+          value={item.note ?? ''}
+          onChangeText={(text) => updateItemNote(item.product.id, text)}
+        />
       </View>
     );
   }
@@ -238,6 +317,150 @@ export default function CartCheckoutScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Voucher / Promo Card (selalu terlihat di atas tanpa perlu scroll jauh) */}
+        <View
+          style={{
+            marginHorizontal: 16,
+            marginTop: 12,
+            marginBottom: 4,
+            padding: 12,
+            borderRadius: 14,
+            backgroundColor: COLORS.surface,
+            borderWidth: 1,
+            borderColor: selectedPromo ? COLORS.primary : COLORS.border,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 8,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="ticket-outline" size={16} color={COLORS.secondary} />
+              <Text style={{ fontSize: 13, fontWeight: '800', color: COLORS.textPrimary }}>
+                Voucher / Kode Promo
+              </Text>
+            </View>
+            {selectedPromo && (
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedPromo(null);
+                  setPromoCodeInput('');
+                  setPromoError(null);
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}
+              >
+                <Ionicons name="close-circle" size={15} color={COLORS.danger} />
+                <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.danger }}>
+                  Hapus
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput
+              style={{
+                flex: 1,
+                borderWidth: 1,
+                borderColor: COLORS.border,
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 13,
+                color: COLORS.textPrimary,
+                backgroundColor: COLORS.surfaceSubtle,
+              }}
+              placeholder="Ketik kode voucher (mis. HEMAT10)"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="characters"
+              value={promoCodeInput}
+              onChangeText={(text) => {
+                setPromoCodeInput(text);
+                setPromoError(null);
+              }}
+            />
+            <TouchableOpacity
+              style={{
+                backgroundColor: COLORS.secondary,
+                paddingHorizontal: 14,
+                borderRadius: 10,
+                justifyContent: 'center',
+              }}
+              onPress={handleApplyPromoCode}
+              activeOpacity={0.8}
+            >
+              <Text style={{ color: COLORS.textLight, fontWeight: '700', fontSize: 12 }}>
+                Pakai
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {activePromos.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginTop: 8 }}
+            >
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {activePromos.map((promo) => {
+                  const active = selectedPromo?.id === promo.id;
+                  return (
+                    <TouchableOpacity
+                      key={promo.id}
+                      onPress={() => handleTogglePromoChip(promo)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: 8,
+                        borderWidth: 1,
+                        borderColor: active ? COLORS.primary : COLORS.border,
+                        backgroundColor: active ? COLORS.primaryMuted : COLORS.surfaceSubtle,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: active ? COLORS.primaryDark : COLORS.textSecondary,
+                        }}
+                      >
+                        {promo.code} (
+                        {promo.discountType === 'PERCENT'
+                          ? `${promo.discountValue}%`
+                          : formatCurrency(promo.discountValue)}
+                        )
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          )}
+
+          {promoError && (
+            <Text style={{ fontSize: 11, color: COLORS.danger, marginTop: 6 }}>
+              {promoError}
+            </Text>
+          )}
+
+          {discountAmount > 0 && (
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: '700',
+                color: COLORS.primaryDark,
+                marginTop: 6,
+              }}
+            >
+              ✓ Voucher {selectedPromo?.code} aktif — hemat {formatCurrency(discountAmount)}
+            </Text>
+          )}
+        </View>
+
         <FlatList
           data={cart}
           keyExtractor={(item) => item.product.id.toString()}
@@ -247,6 +470,45 @@ export default function CartCheckoutScreen() {
         />
 
         <View style={cartStyles.checkoutContainer}>
+          {/* Info Pelanggan & Nomor Meja */}
+          <Text style={cartStyles.sectionTitle}>Info Pesanan (Opsional)</Text>
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
+            <TextInput
+              style={{
+                flex: 1.5,
+                borderWidth: 1,
+                borderColor: COLORS.border,
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 13,
+                color: COLORS.textPrimary,
+                backgroundColor: COLORS.surfaceSubtle,
+              }}
+              placeholder="Nama Pelanggan"
+              placeholderTextColor={COLORS.textMuted}
+              value={customerName}
+              onChangeText={setCustomerName}
+            />
+            <TextInput
+              style={{
+                flex: 1,
+                borderWidth: 1,
+                borderColor: COLORS.border,
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                fontSize: 13,
+                color: COLORS.textPrimary,
+                backgroundColor: COLORS.surfaceSubtle,
+              }}
+              placeholder="No. Meja"
+              placeholderTextColor={COLORS.textMuted}
+              value={tableNumber}
+              onChangeText={setTableNumber}
+            />
+          </View>
+
           <Text style={cartStyles.sectionTitle}>Pilih Metode Pembayaran</Text>
 
           <View style={cartStyles.paymentMethodRow}>
@@ -329,6 +591,17 @@ export default function CartCheckoutScreen() {
             <Text style={cartStyles.billValue}>{formatCurrency(subtotal)}</Text>
           </View>
 
+          {discountAmount > 0 && (
+            <View style={cartStyles.billRow}>
+              <Text style={[cartStyles.billLabel, { color: COLORS.primaryDark }]}>
+                Diskon ({selectedPromo?.code})
+              </Text>
+              <Text style={[cartStyles.billValue, { color: COLORS.primaryDark }]}>
+                -{formatCurrency(discountAmount)}
+              </Text>
+            </View>
+          )}
+
           <View style={cartStyles.billRow}>
             <Text style={cartStyles.billLabel}>PPN (11%)</Text>
             <Text style={cartStyles.billValue}>{formatCurrency(tax)}</Text>
@@ -338,9 +611,7 @@ export default function CartCheckoutScreen() {
 
           <View style={cartStyles.totalRow}>
             <Text style={cartStyles.totalLabel}>Total Tagihan</Text>
-            <Text style={cartStyles.totalValue}>
-              {formatCurrency(grandTotal)}
-            </Text>
+            <Text style={cartStyles.totalValue}>{formatCurrency(grandTotal)}</Text>
           </View>
 
           {paymentMethod === 'TUNAI' && (
@@ -351,9 +622,7 @@ export default function CartCheckoutScreen() {
                   cartStyles.changeValue,
                   {
                     color:
-                      cashPaidAmount < grandTotal
-                        ? COLORS.danger
-                        : COLORS.secondary,
+                      cashPaidAmount < grandTotal ? COLORS.danger : COLORS.secondary,
                   },
                 ]}
               >
@@ -364,7 +633,6 @@ export default function CartCheckoutScreen() {
             </View>
           )}
 
-          {/* Tombol Selesaikan Pembayaran dengan Asynchronous Feedback (Modul 3) */}
           <TouchableOpacity
             style={[
               cartStyles.payButton,

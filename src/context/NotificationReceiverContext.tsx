@@ -12,6 +12,7 @@ import * as Notifications from 'expo-notifications';
 import { useAuth } from './AuthContext';
 import {
   ensureDailyClosingReminder,
+  setInAppBannerListener,
   syncPushTokenInBackground,
 } from '../services/notificationService';
 import {
@@ -214,7 +215,25 @@ export function NotificationReceiverProvider({
 
   // 1. Register Foreground & Background/Tap notification listeners with cleanup
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    setInAppBannerListener((payload) => {
+      const target = resolveNotificationTarget(payload.data);
+      const record: ReceivedNotificationRecord = {
+        id: `inapp-${Date.now()}`,
+        title: payload.title,
+        body: payload.body,
+        target,
+        lifecycle: 'foreground',
+        receivedAt: new Date().toISOString(),
+      };
+      setLastNotification(record);
+      setActiveBanner(record);
+    });
+
+    if (Platform.OS === 'web') {
+      return () => {
+        setInAppBannerListener(null);
+      };
+    }
 
     const notificationListener = Notifications.addNotificationReceivedListener(
       (notification) => {
@@ -249,6 +268,7 @@ export function NotificationReceiverProvider({
 
     // Clean up both subscriptions to prevent memory leaks and zombie listeners
     return () => {
+      setInAppBannerListener(null);
       notificationListener.remove();
       responseListener.remove();
     };

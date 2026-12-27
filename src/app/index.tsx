@@ -15,6 +15,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useCashier } from '../context/CashierContext';
 import { useAuth } from '../context/AuthContext';
+import { CashierBottomNav } from '../components/CashierBottomNav';
 import { CategoryItem, Product, ProductCategory } from '../types/cashier';
 import {
   formatCurrency,
@@ -54,6 +55,12 @@ export default function CashierCatalogScreen() {
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory>(
     (params.category as ProductCategory) || 'Semua'
   );
+
+  useEffect(() => {
+    if (isAdmin) {
+      router.replace('/admin');
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
     if (params.category) {
@@ -248,114 +255,6 @@ export default function CashierCatalogScreen() {
           )}
         </View>
 
-        {/* Aksi Perangkat: Scan Barcode & Lokasi GPS */}
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-          <TouchableOpacity
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: COLORS.primaryMuted,
-              paddingVertical: 8,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: COLORS.primaryLight,
-              gap: 6,
-            }}
-            onPress={() => router.push('/scanner')}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Scan Barcode"
-          >
-            <Ionicons name="barcode-outline" size={17} color={COLORS.primaryDark} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primaryDark }}>
-              Scan Barcode
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: COLORS.secondaryLight,
-              paddingVertical: 8,
-              paddingHorizontal: 12,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: '#BAE6FD',
-              gap: 6,
-            }}
-            onPress={() => router.push('/location')}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Lokasi Perangkat"
-          >
-
-            <Ionicons name="location-outline" size={17} color={COLORS.secondary} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
-              Cabang & Peta
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-          <TouchableOpacity
-            style={{
-              flex: 1,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: COLORS.surfaceSubtle,
-              paddingVertical: 8,
-              paddingHorizontal: 10,
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: COLORS.border,
-              gap: 5,
-            }}
-            onPress={() => router.push('/transactions')}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Riwayat Transaksi"
-          >
-            <Ionicons name="receipt-outline" size={16} color={COLORS.primaryDark} />
-            <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.primaryDark }}>
-              Riwayat Transaksi
-            </Text>
-          </TouchableOpacity>
-
-          {isAdmin && (
-            <TouchableOpacity
-              style={{
-                flex: 1,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: COLORS.surfaceSubtle,
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: COLORS.border,
-                gap: 5,
-              }}
-              onPress={() => router.push('/users')}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel="Kelola User"
-            >
-              <Ionicons name="people-outline" size={16} color={COLORS.secondary} />
-              <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.secondary }}>
-                Kelola User
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
         {isAdmin && branches.length > 1 && (
           <ScrollView
             horizontal
@@ -492,7 +391,10 @@ export default function CashierCatalogScreen() {
         data={filteredProducts}
         keyExtractor={(item) => item.id.toString()}
         renderItem={renderProductItem}
-        contentContainerStyle={posStyles.productListContent}
+        contentContainerStyle={[
+          posStyles.productListContent,
+          { paddingBottom: totalCartItems > 0 ? 104 : 24 },
+        ]}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={posStyles.emptyState}>
@@ -505,9 +407,9 @@ export default function CashierCatalogScreen() {
         }
       />
 
-      {/* Floating Cart Bar (Muncul ketika keranjang ada isinya) */}
+      {/* Floating Cart Bar (di atas bottom navbar) */}
       {totalCartItems > 0 && (
-        <View style={posStyles.floatingCartBar}>
+        <View style={[posStyles.floatingCartBar, { bottom: 82 }]}>
           <View style={posStyles.floatingCartLeft}>
             <View style={posStyles.floatingCartBadge}>
               <Text style={posStyles.floatingCartCount}>{totalCartItems}</Text>
@@ -735,6 +637,7 @@ export default function CashierCatalogScreen() {
           </View>
         </View>
       </Modal>
+      <CashierBottomNav />
     </SafeAreaView>
   );
 }

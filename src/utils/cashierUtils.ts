@@ -1,10 +1,10 @@
-import { CartItem, Product, ProductCategory } from '../types/cashier';
+import { CartItem, Product, ProductCategory, Promo } from '../types/cashier';
 
 export function formatCurrency(amount: number): string {
   if (isNaN(amount) || amount === null || amount === undefined) {
     return 'Rp 0';
   }
-  return 'Rp ' + amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return 'Rp ' + Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
 export function calculateSubtotal(cartItems: CartItem[]): number {
@@ -16,6 +16,25 @@ export function calculateSubtotal(cartItems: CartItem[]): number {
   return subtotal;
 }
 
+export function calculateDiscount(subtotal: number, promo?: Promo | null): number {
+  if (!promo || !promo.isActive || subtotal <= 0) {
+    return 0;
+  }
+  if (promo.validUntil) {
+    const expiry = new Date(promo.validUntil);
+    if (!Number.isNaN(expiry.getTime()) && expiry.getTime() < Date.now()) {
+      return 0;
+    }
+  }
+  if (subtotal < promo.minPurchase) {
+    return 0;
+  }
+  if (promo.discountType === 'PERCENT') {
+    return Math.min(subtotal, Math.round((subtotal * promo.discountValue) / 100));
+  }
+  return Math.min(subtotal, Math.round(promo.discountValue));
+}
+
 export function calculateTotalItems(cartItems: CartItem[]): number {
   let count = 0;
   for (let i = 0; i < cartItems.length; i++) {
@@ -24,12 +43,12 @@ export function calculateTotalItems(cartItems: CartItem[]): number {
   return count;
 }
 
-export function calculateTax(subtotal: number, taxRate: number = 0.11): number {
-  return Math.round(subtotal * taxRate);
+export function calculateTax(subtotalAfterDiscount: number, taxRate: number = 0.11): number {
+  return Math.round(Math.max(0, subtotalAfterDiscount) * taxRate);
 }
 
-export function calculateGrandTotal(subtotal: number, tax: number): number {
-  return subtotal + tax;
+export function calculateGrandTotal(subtotalAfterDiscount: number, tax: number): number {
+  return Math.max(0, subtotalAfterDiscount) + tax;
 }
 
 export function calculateChange(cashPaid: number, grandTotal: number): number {
@@ -52,7 +71,8 @@ export function filterProducts(
     const matchSearch =
       product.name.toLowerCase().includes(query) ||
       product.description.toLowerCase().includes(query) ||
-      product.category.toLowerCase().includes(query);
+      product.category.toLowerCase().includes(query) ||
+      (product.barcode ?? '').toLowerCase().includes(query);
 
     return matchCategory && matchSearch;
   });
@@ -67,9 +87,6 @@ export function generateInvoiceNumber(): string {
   return `INV-${year}${month}${day}-${random}`;
 }
 
-/**
- * Format tanggal dan waktu untuk struk transaksi
- */
 export function formatTransactionDate(date: Date = new Date()): string {
   const d = date.getDate().toString().padStart(2, '0');
   const m = (date.getMonth() + 1).toString().padStart(2, '0');

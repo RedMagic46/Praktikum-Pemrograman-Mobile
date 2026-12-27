@@ -39,13 +39,35 @@ function encodeCode128B(rawText: string): number[] {
   return codes;
 }
 
+export interface BarcodeBar {
+  isBar: boolean;
+  units: number;
+}
+
+export function getCode128Bars(value: string): BarcodeBar[] {
+  const codes = encodeCode128B(value);
+  let pattern = '';
+  for (const code of codes) {
+    pattern += CODE128_PATTERNS[code] ?? '';
+  }
+
+  const bars: BarcodeBar[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    bars.push({
+      isBar: i % 2 === 0,
+      units: Number(pattern[i]),
+    });
+  }
+  return bars;
+}
+
 export function generateCode128Svg(
   value: string,
   options?: { height?: number; barWidth?: number; quietZone?: number }
 ): string {
-  const height = options?.height ?? 68;
+  const height = options?.height ?? 80;
   const barWidth = options?.barWidth ?? 2;
-  const quietZone = options?.quietZone ?? 10;
+  const quietZone = options?.quietZone ?? barWidth * 12;
 
   const codes = encodeCode128B(value);
   let pattern = '';
@@ -59,13 +81,25 @@ export function generateCode128Svg(
   for (let i = 0; i < pattern.length; i++) {
     const width = Number(pattern[i]) * barWidth;
     if (i % 2 === 0) {
-      rects.push(`<rect x="${x}" y="0" width="${width}" height="${height}" fill="#0f172a" />`);
+      rects.push(
+        `<rect x="${x}" y="0" width="${width}" height="${height}" fill="#000000" />`
+      );
     }
     x += width;
   }
 
   const totalWidth = x + quietZone;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalWidth} ${height}" width="100%" height="${height}" preserveAspectRatio="xMidYMid meet">${rects.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalWidth} ${height}" width="${totalWidth}" height="${height}" shape-rendering="crispEdges" style="max-width:100%;height:auto;background:#ffffff;display:block;margin:0 auto;">` +
+    `<rect x="0" y="0" width="${totalWidth}" height="${height}" fill="#ffffff" />` +
+    `${rects.join('')}</svg>`;
+}
+
+export function generateBarcodeDataUri(
+  value: string,
+  options?: { height?: number; barWidth?: number; quietZone?: number }
+): string {
+  const svg = generateCode128Svg(value, options);
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
 export function generateBarcodeValue(productId?: number): string {
@@ -89,7 +123,7 @@ function escapeHtml(value: string): string {
 
 export function buildBarcodePreviewHtml(product: Product): string {
   const code = product.barcode?.trim() ?? '';
-  const svg = generateCode128Svg(code, { height: 76, barWidth: 2, quietZone: 12 });
+  const svg = generateCode128Svg(code, { height: 84, barWidth: 2, quietZone: 24 });
   return `<!DOCTYPE html>
 <html lang="id">
   <head>
@@ -127,7 +161,7 @@ export function buildBarcodeLabelsPrintHtml(products: Product[]): string {
     .filter((p) => Boolean(p.barcode?.trim()))
     .map((product) => {
       const code = product.barcode!.trim();
-      const svg = generateCode128Svg(code, { height: 60, barWidth: 2, quietZone: 10 });
+      const svg = generateCode128Svg(code, { height: 72, barWidth: 2, quietZone: 24 });
       return `
         <div class="label-card">
           <div class="product-name">${escapeHtml(product.name)}</div>

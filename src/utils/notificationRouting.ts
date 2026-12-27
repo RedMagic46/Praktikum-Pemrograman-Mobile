@@ -4,6 +4,7 @@ import type { PaymentMethod, ProductCategory } from '../types/cashier';
 
 export const ALLOWED_NOTIFICATION_ROUTES = [
   '/',
+  '/admin',
   '/cart',
   '/inventory',
   '/location',
@@ -42,6 +43,8 @@ export interface ResolvedNotificationTarget {
 
 const ROUTE_ALIASES: Record<string, AllowedNotificationRoute> = {
   '/': '/',
+  '/admin': '/admin',
+  '/dashboard': '/admin',
   '/home': '/',
   '/index': '/',
   '/katalog': '/',
@@ -251,6 +254,8 @@ export function getRouteDisplayLabel(pathname: AllowedNotificationRoute): string
   switch (pathname) {
     case '/':
       return 'Katalog Menu';
+    case '/admin':
+      return 'Dashboard Admin';
     case '/cart':
       return 'Kasir & Pembayaran';
     case '/inventory':

@@ -21,15 +21,14 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
-import { WebView } from 'react-native-webview';
 import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
 import { Product } from '../types/cashier';
 import { formatCurrency, filterProducts } from '../utils/cashierUtils';
 import {
   buildBarcodeLabelsPrintHtml,
-  buildBarcodePreviewHtml,
   generateBarcodeValue,
+  getCode128Bars,
 } from '../utils/barcodeUtils';
 import { inventoryStyles } from '../styles/inventoryStyles';
 import { COLORS } from '../styles/posStyles';
@@ -952,36 +951,58 @@ export default function InventoryScreen() {
 
                 <View
                   style={{
-                    height: 132,
+                    minHeight: 152,
                     borderRadius: 12,
-                    overflow: 'hidden',
                     borderWidth: 1,
                     borderColor: COLORS.border,
                     backgroundColor: '#FFFFFF',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    paddingVertical: 18,
+                    paddingHorizontal: 16,
                   }}
                 >
-                  {Platform.OS === 'web' ? (
-                    <View
-                      style={{
-                        flex: 1,
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        padding: 12,
-                      }}
-                    >
-                      <Ionicons name="barcode-outline" size={48} color={COLORS.textPrimary} />
-                      <Text style={{ fontFamily: 'monospace', marginTop: 4, fontWeight: '700' }}>
-                        {barcodePreviewProduct.barcode}
-                      </Text>
-                    </View>
-                  ) : (
-                    <WebView
-                      originWhitelist={['*']}
-                      source={{ html: buildBarcodePreviewHtml(barcodePreviewProduct) }}
-                      scrollEnabled={false}
-                      style={{ flex: 1, backgroundColor: '#FFFFFF' }}
-                    />
-                  )}
+                  {(() => {
+                    const code = barcodePreviewProduct.barcode ?? '';
+                    const bars = getCode128Bars(code);
+                    return (
+                      <View
+                        style={{
+                          width: '100%',
+                          maxWidth: 320,
+                          height: 92,
+                          flexDirection: 'row',
+                          alignItems: 'stretch',
+                          backgroundColor: '#FFFFFF',
+                          paddingHorizontal: 14,
+                        }}
+                        accessibilityLabel={`Barcode ${code}`}
+                      >
+                        {bars.map((bar, index) => (
+                          <View
+                            key={`${index}-${bar.units}`}
+                            style={{
+                              flex: bar.units,
+                              backgroundColor: bar.isBar ? '#000000' : '#FFFFFF',
+                            }}
+                          />
+                        ))}
+                      </View>
+                    );
+                  })()}
+                  <Text
+                    style={{
+                      fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+                      marginTop: 8,
+                      fontWeight: '700',
+                      fontSize: 15,
+                      letterSpacing: 2,
+                      color: '#000000',
+                    }}
+                    selectable
+                  >
+                    {barcodePreviewProduct.barcode}
+                  </Text>
                 </View>
 
                 <Text
@@ -998,7 +1019,16 @@ export default function InventoryScreen() {
 
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <TouchableOpacity
-                    style={[inventoryStyles.saveBtn, { flex: 1, flexDirection: 'row', gap: 6 }]}
+                    style={[
+                      inventoryStyles.saveBtn,
+                      {
+                        flex: 1,
+                        flexDirection: 'row',
+                        gap: 6,
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                      },
+                    ]}
                     disabled={isPrintingBarcode}
                     onPress={() => void handlePrintBarcodeLabels([barcodePreviewProduct])}
                     activeOpacity={0.8}

@@ -11,7 +11,7 @@ import { NotificationBanner } from '../components/NotificationBanner';
 import { COLORS } from '../styles/posStyles';
 
 function RootNavigationLayout() {
-  const { session, user, isLoading } = useAuth();
+  const { session, user, isAdmin, isLoading } = useAuth();
   const segments = useSegments();
 
   // Guard routing otomatis
@@ -25,16 +25,16 @@ function RootNavigationLayout() {
       // Belum terautentikasi -> paksa ke halaman login
       router.replace('/(auth)/login');
     } else if (isAuthenticated && inAuthGroup) {
-      // Sudah login -> arahkan ke halaman utama katalog
-      router.replace('/');
+      // Admin diarahkan ke Dashboard Admin, Kasir ke Katalog Kasir
+      router.replace(isAdmin ? '/admin' : '/');
     }
-  }, [session, user, segments, isLoading]);
+  }, [session, user, isAdmin, segments, isLoading]);
 
   const handleBackNavigation = () => {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/');
+      router.replace(isAdmin ? '/admin' : '/');
     }
   };
 
@@ -85,6 +85,14 @@ function RootNavigationLayout() {
         <Stack.Screen
           name="(auth)"
           options={{
+            headerShown: false,
+          }}
+        />
+
+        <Stack.Screen
+          name="admin"
+          options={{
+            title: 'Dashboard Admin',
             headerShown: false,
           }}
         />

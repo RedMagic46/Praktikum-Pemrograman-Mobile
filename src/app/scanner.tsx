@@ -1,7 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Text,
   TouchableOpacity,
@@ -20,6 +19,8 @@ import { router, useIsFocused } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
+import { CashierBottomNav } from '../components/CashierBottomNav';
+import { Product } from '../types/cashier';
 import { formatCurrency } from '../utils/cashierUtils';
 import { COLORS } from '../styles/posStyles';
 import { deviceAccessStyles } from '../styles/deviceAccessStyles';
@@ -56,37 +57,36 @@ export default function BarcodeScannerScreen() {
   const [isScanning, setIsScanning] = useState<boolean>(true);
   const [scannedResult, setScannedResult] = useState<ScannedBarcodeData | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [autoAddStatus, setAutoAddStatus] = useState<
+    'added' | 'out-of-stock' | 'max-stock' | 'not-found' | null
+  >(null);
+  const [lastAddedProduct, setLastAddedProduct] = useState<Product | null>(null);
   const scanLockRef = useRef<boolean>(false);
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFocused = useIsFocused();
 
-  const matchedProduct = scannedResult
-    ? products.find(
-        (p) => p.barcode && p.barcode.trim() === scannedResult.data.trim()
-      ) ?? null
-    : null;
+  useEffect(() => {
+    return () => {
+      if (cooldownTimerRef.current) {
+        clearTimeout(cooldownTimerRef.current);
+      }
+    };
+  }, []);
+
+  const matchedProduct = lastAddedProduct;
 
   const matchedInCartQty = matchedProduct
     ? cart.find((c) => c.product.id === matchedProduct.id)?.quantity ?? 0
     : 0;
 
-  const canAddMatched =
-    matchedProduct !== null &&
-    matchedProduct.stock > 0 &&
-    matchedInCartQty < matchedProduct.stock;
-
-  function handleAddMatchedToCart(): void {
-    if (!matchedProduct || !canAddMatched) {
-      return;
+  function scheduleUnlock(): void {
+    if (cooldownTimerRef.current) {
+      clearTimeout(cooldownTimerRef.current);
     }
-    addToCart(matchedProduct);
-    Alert.alert(
-      'Masuk Keranjang',
-      `"${matchedProduct.name}" berhasil ditambahkan ke keranjang.`,
-      [
-        { text: 'Scan Lagi', onPress: handleRescan },
-        { text: 'Lihat Keranjang', onPress: () => router.push('/cart') },
-      ]
-    );
+    cooldownTimerRef.current = setTimeout(() => {
+      scanLockRef.current = false;
+      setIsScanning(true);
+    }, 1500);
   }
 
   function handleBarcodeScanned(result: BarcodeScanningResult): void {
@@ -96,17 +96,42 @@ export default function BarcodeScannerScreen() {
 
     scanLockRef.current = true;
     setIsScanning(false);
+
+    const rawCode = result.data.trim();
     setScannedResult({
-      data: result.data,
+      data: rawCode,
       type: result.type,
     });
-  }
 
-  function handleRescan(): void {
-    scanLockRef.current = false;
-    setScannedResult(null);
-    setCameraError(null);
-    setIsScanning(true);
+    const found =
+      products.find((p) => p.barcode && p.barcode.trim() === rawCode) ?? null;
+
+    setLastAddedProduct(found);
+
+    if (!found) {
+      setAutoAddStatus('not-found');
+      scheduleUnlock();
+      return;
+    }
+
+    if (found.stock <= 0) {
+      setAutoAddStatus('out-of-stock');
+      scheduleUnlock();
+      return;
+    }
+
+    const currentQty =
+      cart.find((c) => c.product.id === found.id)?.quantity ?? 0;
+    if (currentQty >= found.stock) {
+      setAutoAddStatus('max-stock');
+      scheduleUnlock();
+      return;
+    }
+
+    // Langsung otomatis masuk keranjang tanpa alert, lalu siap scan berikutnya
+    addToCart(found);
+    setAutoAddStatus('added');
+    scheduleUnlock();
   }
 
   function toggleCameraFacing(): void {
@@ -213,7 +238,7 @@ export default function BarcodeScannerScreen() {
   }
 
   return (
-    <SafeAreaView style={deviceAccessStyles.container} edges={['left', 'right', 'bottom']}>
+    <SafeAreaView style={deviceAccessStyles.container} edges={['left', 'right']}>
       <View style={deviceAccessStyles.scannerScreenBody}>
         <View style={deviceAccessStyles.scannerHeaderCard}>
           <View style={deviceAccessStyles.scannerHeaderTop}>
@@ -300,9 +325,9 @@ export default function BarcodeScannerScreen() {
             </View>
             <View style={deviceAccessStyles.scanGuideLabel}>
               <Text style={deviceAccessStyles.scanGuideText}>
-                {scannedResult
-                  ? 'Barcode terbaca — tekan Scan Ulang untuk memindai lagi'
-                  : 'Posisikan barcode produk di dalam kotak'}
+                {isScanning
+                  ? 'Posisikan barcode produk di dalam kotak'
+                  : 'Barcode terbaca — siap memindai item berikutnya...'}
               </Text>
             </View>
           </View>
@@ -387,39 +412,43 @@ export default function BarcodeScannerScreen() {
                     marginTop: 12,
                     padding: 12,
                     borderRadius: 12,
-                    backgroundColor: COLORS.primaryMuted,
+                    backgroundColor:
+                      autoAddStatus === 'added' ? COLORS.primaryMuted : '#FEF3C7',
                     borderWidth: 1,
-                    borderColor: COLORS.primaryLight,
+                    borderColor:
+                      autoAddStatus === 'added' ? COLORS.primaryLight : '#FCD34D',
                   }}
                 >
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.primaryDark }}>
-                    Produk Ditemukan di Katalog
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '800',
+                      color:
+                        autoAddStatus === 'added' ? COLORS.primaryDark : '#92400E',
+                    }}
+                  >
+                    {autoAddStatus === 'added'
+                      ? '✓ Otomatis Ditambahkan ke Keranjang'
+                      : autoAddStatus === 'out-of-stock'
+                        ? 'Stok Produk Habis'
+                        : 'Sudah Mencapai Batas Stok di Keranjang'}
                   </Text>
                   <Text style={{ fontSize: 15, fontWeight: '800', color: COLORS.textPrimary, marginTop: 2 }}>
                     {matchedProduct.name}
                   </Text>
                   <Text style={{ fontSize: 13, color: COLORS.textSecondary, marginTop: 2 }}>
                     {formatCurrency(matchedProduct.price)} · Stok: {matchedProduct.stock}
-                    {matchedInCartQty > 0 ? ` (di keranjang: ${matchedInCartQty})` : ''}
+                    {matchedInCartQty > 0 ? ` · Di keranjang: ${matchedInCartQty}` : ''}
                   </Text>
 
                   <TouchableOpacity
-                    style={[
-                      deviceAccessStyles.rescanButton,
-                      { marginTop: 10 },
-                      !canAddMatched && { backgroundColor: COLORS.textMuted, opacity: 0.6 },
-                    ]}
-                    disabled={!canAddMatched}
-                    onPress={handleAddMatchedToCart}
+                    style={[deviceAccessStyles.rescanButton, { marginTop: 10 }]}
+                    onPress={() => router.push('/cart')}
                     activeOpacity={0.8}
                   >
-                    <Ionicons name="cart-outline" size={18} color={COLORS.textLight} />
+                    <Ionicons name="cart-outline" size={16} color={COLORS.textLight} />
                     <Text style={deviceAccessStyles.rescanButtonText}>
-                      {matchedProduct.stock <= 0
-                        ? 'Stok Habis'
-                        : !canAddMatched
-                          ? 'Sudah Mencapai Batas Stok'
-                          : 'Tambah ke Keranjang'}
+                      Lihat Keranjang
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -462,20 +491,6 @@ export default function BarcodeScannerScreen() {
                   )}
                 </View>
               )}
-
-              <TouchableOpacity
-                style={[
-                  deviceAccessStyles.secondaryButton,
-                  { marginTop: 10, justifyContent: 'center' },
-                ]}
-                onPress={handleRescan}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Scan ulang barcode"
-              >
-                <Ionicons name="refresh" size={16} color={COLORS.textPrimary} />
-                <Text style={deviceAccessStyles.secondaryButtonText}>Scan Ulang</Text>
-              </TouchableOpacity>
             </>
           ) : (
             <View>
@@ -496,6 +511,7 @@ export default function BarcodeScannerScreen() {
           )}
         </View>
       </View>
+      <CashierBottomNav />
     </SafeAreaView>
   );
 }

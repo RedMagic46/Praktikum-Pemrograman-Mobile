@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { File, Paths } from 'expo-file-system';
+import { useAuth } from '../context/AuthContext';
 import { useCashier } from '../context/CashierContext';
 import { Transaction } from '../types/cashier';
 import { formatCurrency } from '../utils/cashierUtils';
@@ -36,6 +37,7 @@ function buildReceiptHtml(transaction: Transaction): string {
           <div>
             <div class="item-name">${escapeHtml(item.name)}</div>
             <div class="item-calc">${escapeHtml(formatCurrency(item.price))} x ${item.quantity}</div>
+            ${item.notes ? `<div class="item-calc">Catatan: ${escapeHtml(item.notes)}</div>` : ''}
           </div>
           <div class="item-total">${escapeHtml(formatCurrency(item.subtotal))}</div>
         </div>
@@ -181,6 +183,9 @@ function buildReceiptHtml(transaction: Transaction): string {
           <span class="label">Pembayaran</span>
           <span class="value">${escapeHtml(transaction.paymentMethod)}</span>
         </div>
+        ${transaction.customerName ? `<div class="row"><span class="label">Pelanggan</span><span class="value">${escapeHtml(transaction.customerName)}</span></div>` : ''}
+        ${transaction.tableNumber ? `<div class="row"><span class="label">No. Meja</span><span class="value">${escapeHtml(transaction.tableNumber)}</span></div>` : ''}
+        ${transaction.status === 'VOIDED' ? `<div class="row"><span class="label">Status</span><span class="value">VOID / REFUND</span></div>` : ''}
 
         <div class="divider"></div>
 
@@ -192,6 +197,7 @@ function buildReceiptHtml(transaction: Transaction): string {
           <span class="label">Subtotal</span>
           <span>${escapeHtml(formatCurrency(transaction.subtotal))}</span>
         </div>
+        ${(transaction.discountAmount ?? 0) > 0 ? `<div class="row"><span class="label">Diskon ${escapeHtml(transaction.promoCode ? `(${transaction.promoCode})` : '')}</span><span>-${escapeHtml(formatCurrency(transaction.discountAmount ?? 0))}</span></div>` : ''}
         <div class="row">
           <span class="label">PPN (11%)</span>
           <span>${escapeHtml(formatCurrency(transaction.tax))}</span>
@@ -217,6 +223,7 @@ function buildReceiptHtml(transaction: Transaction): string {
 }
 
 export default function ReceiptScreen() {
+  const { isAdmin } = useAuth();
   const { lastTransaction, resetTransaction } = useCashier();
   const [isPrinting, setIsPrinting] = useState<boolean>(false);
   const [isSharing, setIsSharing] = useState<boolean>(false);
@@ -258,7 +265,7 @@ export default function ReceiptScreen() {
 
   function handleNewTransaction(): void {
     resetTransaction();
-    router.replace('/');
+    router.replace(isAdmin ? '/admin/transactions' : '/');
   }
 
   async function handlePrintReceipt(): Promise<void> {
@@ -337,14 +344,26 @@ export default function ReceiptScreen() {
         contentContainerStyle={receiptStyles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={receiptStyles.successBanner}>
+        <View
+          style={[
+            receiptStyles.successBanner,
+            lastTransaction.status === 'VOIDED' && { backgroundColor: COLORS.dangerLight },
+          ]}
+        >
           <Ionicons
-            name="checkmark-circle"
+            name={lastTransaction.status === 'VOIDED' ? 'close-circle' : 'checkmark-circle'}
             size={20}
-            color={COLORS.primaryDark}
+            color={lastTransaction.status === 'VOIDED' ? COLORS.danger : COLORS.primaryDark}
           />
-          <Text style={receiptStyles.successBannerText}>
-            Transaksi Berhasil & Lunas
+          <Text
+            style={[
+              receiptStyles.successBannerText,
+              lastTransaction.status === 'VOIDED' && { color: COLORS.danger },
+            ]}
+          >
+            {lastTransaction.status === 'VOIDED'
+              ? `Transaksi Dibatalkan / VOID${lastTransaction.voidReason ? `: ${lastTransaction.voidReason}` : ''}`
+              : 'Transaksi Berhasil & Lunas'}
           </Text>
         </View>
 
@@ -386,6 +405,18 @@ export default function ReceiptScreen() {
               {lastTransaction.paymentMethod}
             </Text>
           </View>
+          {lastTransaction.customerName ? (
+            <View style={receiptStyles.metaRow}>
+              <Text style={receiptStyles.metaLabel}>Pelanggan</Text>
+              <Text style={receiptStyles.metaValue}>{lastTransaction.customerName}</Text>
+            </View>
+          ) : null}
+          {lastTransaction.tableNumber ? (
+            <View style={receiptStyles.metaRow}>
+              <Text style={receiptStyles.metaLabel}>No. Meja</Text>
+              <Text style={receiptStyles.metaValue}>{lastTransaction.tableNumber}</Text>
+            </View>
+          ) : null}
 
           <View style={receiptStyles.dashedLine} />
 
@@ -396,6 +427,11 @@ export default function ReceiptScreen() {
                 <Text style={receiptStyles.itemCalc}>
                   {formatCurrency(item.price)} x {item.quantity}
                 </Text>
+                {item.notes ? (
+                  <Text style={[receiptStyles.itemCalc, { fontStyle: 'italic' }]}>
+                    Catatan: {item.notes}
+                  </Text>
+                ) : null}
               </View>
               <Text style={receiptStyles.itemPriceTotal}>
                 {formatCurrency(item.subtotal)}
@@ -411,6 +447,17 @@ export default function ReceiptScreen() {
               {formatCurrency(lastTransaction.subtotal)}
             </Text>
           </View>
+
+          {(lastTransaction.discountAmount ?? 0) > 0 && (
+            <View style={receiptStyles.summaryRow}>
+              <Text style={[receiptStyles.summaryLabel, { color: COLORS.primaryDark }]}>
+                Diskon {lastTransaction.promoCode ? `(${lastTransaction.promoCode})` : ''}
+              </Text>
+              <Text style={[receiptStyles.summaryValue, { color: COLORS.primaryDark }]}>
+                -{formatCurrency(lastTransaction.discountAmount ?? 0)}
+              </Text>
+            </View>
+          )}
 
           <View style={receiptStyles.summaryRow}>
             <Text style={receiptStyles.summaryLabel}>PPN (11%)</Text>
@@ -473,7 +520,7 @@ export default function ReceiptScreen() {
           >
             <Ionicons name="cart" size={18} color={COLORS.textLight} />
             <Text style={receiptStyles.newTransactionBtnText}>
-              Mulai Transaksi Baru
+              {isAdmin ? 'Kembali ke Laporan' : 'Mulai Transaksi Baru'}
             </Text>
           </TouchableOpacity>
 
